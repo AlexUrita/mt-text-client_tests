@@ -21,6 +21,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # Hosted macOS arm64 runners are capacity-constrained: a job that is never acquired by a
+    # runner is cancelled after ~15 min ("not acquired by Runner of type hosted"). Don't let
+    # that alone turn the PR gate red; Linux + Windows still gate, and macOS still runs and
+    # reports whenever it gets a runner.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
 
     steps:
       - uses: actions/checkout@v4
