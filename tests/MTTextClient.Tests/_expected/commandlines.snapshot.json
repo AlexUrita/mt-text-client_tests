@@ -68,7 +68,7 @@
   "mt_exchange_pairs": "exchange pairs @<profile>",
   "mt_exchange_search": "exchange search <query> @<profile>",
   "mt_exchange_pair_detail": "exchange detail symbol market_type @<profile>",
-  "mt_exchange_screen": "exchange screen market=market quote=quote min_qav=1 max_qav=1 max_mark_price=1 exclude_categories=exclude_categories buffer_pct=1 limit=1 @<profile>",
+  "mt_exchange_screen": "exchange screen market=market quote=quote min_qav=1 max_qav=1 max_mark_price=1 exclude_categories=exclude_categories buffer_pct=1 min_notional=1 target_notional=1 perpetual_only=True limit=1 @<profile>",
   "mt_exchange_ticker24": "exchange ticker24 <symbol> @<profile>",
   "mt_exchange_klines": "exchange klines <symbol> <interval> <limit> @<profile>",
   "mt_exchange_trades": "exchange trades <symbol> @<profile>",

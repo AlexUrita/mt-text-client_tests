@@ -18,6 +18,12 @@ public sealed class PairScreenCriteria
     public double MaxMarkPrice { get; init; } = double.MaxValue;
     public IReadOnlyCollection<string> ExcludeCategories { get; init; } = new[] { "equity" };
     public double NotionalBufferPct { get; init; } = 10;
+    /// <summary>Min notional used when the exchange reports none (bybit/okx report 0 but Bybit rejects &lt; 5 usdt).</summary>
+    public double FallbackMinNotional { get; init; } = 5;
+    /// <summary>Size the order to at least this notional (e.g. a test that splits it into parts).</summary>
+    public double TargetNotional { get; init; } = 0;
+    /// <summary>Skip dated (delivery) contracts listed under FUTURES, e.g. bybit "dogeusdt-01jan27", okx "BTC-USDT-261226".</summary>
+    public bool PerpetualOnly { get; init; } = true;
     public int Limit { get; init; } = 10;
 }
 
@@ -28,6 +34,8 @@ public readonly record struct PairLiveMetrics(double Qav24h, double MarkPrice);
 public sealed record PairScreenCandidate
 {
     public string Symbol { get; init; } = "";
+    /// <summary>Lower-case symbol, as positions and the core key it (e.g. "nilusdt").</summary>
+    public string SymbolLower { get; init; } = "";
     public string MarketType { get; init; } = "";
     public string Category { get; init; } = "";
     public double Qav24h { get; init; }
@@ -67,6 +75,10 @@ public static class PairScreener
             {
                 continue;
             }
+            if (criteria.PerpetualOnly && IsDatedContract(p.Symbol))
+            {
+                continue;
+            }
             string category = NormalizeCategory(p.SymbolCategory);
             if (IsExcluded(category, excluded))
             {
@@ -85,17 +97,24 @@ public static class PairScreener
                 continue;
             }
 
-            double qty = MinOrderQty(p.MinQty, p.StepSize, p.MinNotional, m.MarkPrice, criteria.NotionalBufferPct);
+            double minNotional = p.MinNotional > 0 ? p.MinNotional : criteria.FallbackMinNotional;
+            double qty = MinOrderQty(p.MinQty, p.StepSize, minNotional, m.MarkPrice, criteria.NotionalBufferPct);
+            if (criteria.TargetNotional > 0)
+            {
+                // Target notional is a floor on its own (no extra buffer on top).
+                qty = Math.Max(qty, MinOrderQty(p.MinQty, p.StepSize, criteria.TargetNotional, m.MarkPrice, 0));
+            }
             result.Add(new PairScreenCandidate
             {
                 Symbol = p.Symbol.ToUpperInvariant(),
+                SymbolLower = p.Symbol.ToLowerInvariant(),
                 MarketType = p.MarketType.ToString(),
                 Category = category,
                 Qav24h = m.Qav24h,
                 MarkPrice = m.MarkPrice,
                 MinQty = p.MinQty,
                 StepSize = p.StepSize,
-                MinNotional = p.MinNotional,
+                MinNotional = minNotional,
                 MinOrderQty = qty,
                 MinOrderNotional = Math.Round(qty * m.MarkPrice, 4),
             });
@@ -144,6 +163,16 @@ public static class PairScreener
             }
         }
         return false;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex DatedSuffix = new System.Text.RegularExpressions.Regex(
+        @"-(\d{2}[a-z]{3}\d{2}|\d{6})$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>True for a dated delivery contract: "-01jan27" (bybit) or "-261226" (okx).</summary>
+    public static bool IsDatedContract(string symbol)
+    {
+        return DatedSuffix.IsMatch(symbol ?? "");
     }
 
     public static string NormalizeCategory(string? category)

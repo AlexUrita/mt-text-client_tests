@@ -643,7 +643,7 @@ public sealed class ExchangeCommand : ICommand
     /// picks a symbol:
     ///   exchange screen [market=FUTURES] [quote=usdt] [min_qav=N] [max_qav=N]
     ///                   [max_mark_price=N] [exclude_categories=equity,...]
-    ///                   [buffer_pct=10] [limit=10]
+    ///                   [buffer_pct=10] [min_notional=5] [target_notional=N] [perpetual_only=true] [limit=10]
     /// Joins the exchange-info pair list (status, lot size, min notional, category)
     /// with the cached LiveMarketMetrics (24h quote volume, mark price) and returns
     /// the matching tradable pairs, highest volume first, each with MinOrderQty — the
@@ -659,7 +659,7 @@ public sealed class ExchangeCommand : ICommand
             if (eq <= 0)
             {
                 return CommandResult.Fail($"Bad screen argument '{a}'. Usage: exchange screen [market=FUTURES] [quote=usdt] " +
-                    "[min_qav=N] [max_qav=N] [max_mark_price=N] [exclude_categories=equity] [buffer_pct=10] [limit=10]");
+                    "[min_qav=N] [max_qav=N] [max_mark_price=N] [exclude_categories=equity] [buffer_pct=10] [min_notional=5] [target_notional=N] [perpetual_only=true] [limit=10]");
             }
             opts[a[..eq]] = a[(eq + 1)..];
         }
@@ -701,6 +701,10 @@ public sealed class ExchangeCommand : ICommand
             MaxMarkPrice = ReadNum("max_mark_price", double.MaxValue),
             ExcludeCategories = excludeCategories,
             NotionalBufferPct = ReadNum("buffer_pct", 10),
+            FallbackMinNotional = ReadNum("min_notional", 5),
+            TargetNotional = ReadNum("target_notional", 0),
+            PerpetualOnly = !opts.TryGetValue("perpetual_only", out string? perp) ||
+                !string.Equals(perp, "false", StringComparison.OrdinalIgnoreCase),
             Limit = (int)Math.Min(ReadNum("limit", 10), 100),
         };
         if (error != null)
@@ -781,6 +785,9 @@ public sealed class ExchangeCommand : ICommand
             MaxMarkPrice = criteria.MaxMarkPrice == double.MaxValue ? (double?)null : criteria.MaxMarkPrice,
             ExcludeCategories = excludeCategories,
             BufferPct = criteria.NotionalBufferPct,
+            FallbackMinNotional = criteria.FallbackMinNotional,
+            TargetNotional = criteria.TargetNotional,
+            PerpetualOnly = criteria.PerpetualOnly,
         };
         double metricsAgeSec = Math.Round((DateTime.UtcNow - newest).TotalSeconds, 1);
         if (hits.Count == 0)

@@ -85,6 +85,61 @@ public sealed class PairScreenerUnitTests
 
         hits.Select(h => h.Symbol).Should().Equal("GOLDUSDT");
         hits[0].Category.Should().Be("commodity");
+        hits[0].SymbolLower.Should().Be("goldusdt");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Screen_uses_fallback_min_notional_when_exchange_reports_none_and_honours_target_notional()
+    {
+        TradePairSnapshot[] pairs = { Pair("xrpusdt", minQty: 0.1, step: 0.1, minNotional: 0) };
+        Dictionary<string, PairLiveMetrics> m = new Dictionary<string, PairLiveMetrics>
+        {
+            ["xrpusdt"] = new PairLiveMetrics(100_000_000, 0.78),
+        };
+
+        PairScreenCandidate fallback = PairScreener.Screen(pairs, m, Window).Single();
+        fallback.MinNotional.Should().Be(5);
+        fallback.MinOrderQty.Should().Be(7.1); // 5 * 1.1 / 0.78 = 7.05 → 7.1
+        fallback.MinOrderNotional.Should().BeGreaterThanOrEqualTo(5);
+
+        PairScreenCriteria target = new PairScreenCriteria
+        {
+            MinQav24h = 50_000_000, MaxQav24h = 300_000_000, MaxMarkPrice = 5, TargetNotional = 20,
+        };
+        PairScreenCandidate sized = PairScreener.Screen(pairs, m, target).Single();
+        sized.MinOrderQty.Should().Be(25.7); // 20 / 0.78 = 25.64 → 25.7
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("dogeusdt-01jan27", true)]
+    [InlineData("BTC-USDT-261226", true)]
+    [InlineData("dogeusdt", false)]
+    [InlineData("DOGE-USDT-SWAP", false)]
+    [InlineData("1000pepeusdt", false)]
+    public void IsDatedContract_detects_bybit_and_okx_delivery_suffixes(string symbol, bool dated)
+    {
+        PairScreener.IsDatedContract(symbol).Should().Be(dated);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Screen_skips_dated_contracts_unless_perpetual_only_is_off()
+    {
+        TradePairSnapshot[] pairs = { Pair("dogeusdt-01jan27"), Pair("dogeusdt") };
+        Dictionary<string, PairLiveMetrics> m = new Dictionary<string, PairLiveMetrics>
+        {
+            ["dogeusdt-01jan27"] = new PairLiveMetrics(200_000_000, 0.05),
+            ["dogeusdt"] = new PairLiveMetrics(100_000_000, 0.05),
+        };
+
+        PairScreener.Screen(pairs, m, Window).Select(h => h.Symbol).Should().Equal("DOGEUSDT");
+        PairScreenCriteria all = new PairScreenCriteria
+        {
+            MinQav24h = 50_000_000, MaxQav24h = 300_000_000, MaxMarkPrice = 5, PerpetualOnly = false,
+        };
+        PairScreener.Screen(pairs, m, all).Select(h => h.Symbol).Should().Equal("DOGEUSDT-01JAN27", "DOGEUSDT");
     }
 
     [Theory]
