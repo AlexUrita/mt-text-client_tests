@@ -416,15 +416,27 @@ public sealed class AlgorithmStore
 
             int argType = argObj["argumentType"]?.Value<int>() ?? 0;
 
-            // Validate positive-only
+            if (newValue.Length > MAX_PARAMETER_VALUE_LENGTH)
+            {
+                return (false, $"Parameter '{paramKey}': value is {newValue.Length} characters (max {MAX_PARAMETER_VALUE_LENGTH}).");
+            }
+
+            // Validate positive-only (culture-invariant, so "1,5" is not read as 15)
             bool usePositive = argObj["useOnlyPositiveValue"]?.Value<bool>() ?? false;
-            if (usePositive && double.TryParse(newValue, out double numVal) && numVal < 0)
+            if (usePositive && double.TryParse(newValue, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double numVal) && numVal < 0)
             {
                 return (false, $"Parameter '{paramKey}' requires a non-negative value.");
             }
 
-            // Set the value based on argument type
+            // Set the value based on argument type, then refuse anything the type cannot hold:
+            // save sends argsJson to the live core, so a bad value must fail here, not there.
             JToken valueToken = MapValueToken(argType, newValue);
+            string? invalid = ValidateValueToken(argType, newValue, valueToken, argObj["value"], usePositive);
+            if (invalid != null)
+            {
+                return (false, $"Parameter '{paramKey}': {invalid}");
+            }
             argObj["value"] = valueToken;
 
             algo.argsJson = root.ToString(Newtonsoft.Json.Formatting.None);
@@ -598,6 +610,78 @@ public sealed class AlgorithmStore
         // === Complex types — try JSON parse, fallback to string ===
         _ => TryParseJson(input) ?? JToken.FromObject(input)
     };
+
+    /// <summary>Longest accepted config_set value (a whole filter list is far below this).</summary>
+    private const int MAX_PARAMETER_VALUE_LENGTH = 16_384;
+
+    private static readonly HashSet<string> BoolSpellings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "true", "false", "1", "0", "yes", "no", "on", "off",
+    };
+
+    /// <summary>
+    /// Reject a mapped value the argument type cannot hold. Returns an error message, or null when valid.
+    /// - bool: a known spelling (true/false, 1/0, yes/no, on/off)
+    /// - int / float / enum: must have parsed to a number (no silent string fallback), finite
+    /// - range / toggle / complex: when the current value is structured, the new value must be the
+    ///   same JSON kind with no keys the current value does not have; numbers finite; plain
+    ///   range/toggle types marked positive-only may not hold negative numbers.
+    /// </summary>
+    private static string? ValidateValueToken(int argumentType, string input, JToken valueToken, JToken? current, bool usePositive)
+    {
+        string kind = MapValueType(argumentType);
+        if (kind == "bool")
+        {
+            return BoolSpellings.Contains(input.Trim()) ? null : $"'{input}' is not a boolean (use true/false).";
+        }
+        if (kind is "int" or "float" or "enum")
+        {
+            if (valueToken.Type != JTokenType.Integer && valueToken.Type != JTokenType.Float)
+            {
+                return $"'{input}' is not a valid {kind} value.";
+            }
+            return IsFinite(valueToken) ? null : $"'{input}' is not a finite number.";
+        }
+        if (kind is "range" or "toggle_range" or "toggle" or "complex" && current is JContainer currentContainer)
+        {
+            if (valueToken.Type != currentContainer.Type)
+            {
+                return $"expected a JSON {currentContainer.Type.ToString().ToLowerInvariant()} like the current value, got {valueToken.Type.ToString().ToLowerInvariant()}.";
+            }
+            if (valueToken is JObject newObj && currentContainer is JObject curObj)
+            {
+                foreach (JProperty p in newObj.Properties())
+                {
+                    if (!curObj.ContainsKey(p.Name))
+                    {
+                        return $"unknown key '{p.Name}' (expected keys: {string.Join(", ", curObj.Properties().Select(x => x.Name))}).";
+                    }
+                }
+            }
+            bool positiveOnly = usePositive && kind is "range" or "toggle_range" or "toggle";
+            foreach (JValue leaf in ((JContainer)valueToken).DescendantsAndSelf().OfType<JValue>())
+            {
+                if (leaf.Type is JTokenType.Integer or JTokenType.Float)
+                {
+                    if (!IsFinite(leaf))
+                    {
+                        return "contains a non-finite number.";
+                    }
+                    if (positiveOnly && leaf.Value<double>() < 0)
+                    {
+                        return "requires non-negative numbers.";
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static bool IsFinite(JToken number)
+    {
+        double d = number.Value<double>();
+        return !double.IsNaN(d) && !double.IsInfinity(d);
+    }
 
     /// <summary>Parse boolean from various input formats.</summary>
     private static bool ParseBool(string input) =>

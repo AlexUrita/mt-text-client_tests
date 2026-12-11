@@ -184,8 +184,9 @@ public sealed class AlgosCommandTypeCoverageUnitTests
         argsJson = ValidArgsJson,
     };
 
+    // autoStart is argumentType 11 (BOOL) on real algos; config_set now refuses values a type cannot hold
     private const string ValidArgsJson =
-        "{\"Arguments\":{\"autoStart\":{\"name\":\"autoStart\",\"argumentType\":1,\"value\":\"OFF\"}}}";
+        "{\"Arguments\":{\"autoStart\":{\"name\":\"autoStart\",\"argumentType\":11,\"value\":false}}}";
 
     private static AlgorithmData Row(long id, string signature, AlgorithmGroupType groupType,
                                      string name, string? description = null, string? info = null) => new()
@@ -202,7 +203,8 @@ public sealed class AlgosCommandTypeCoverageUnitTests
               {
                   ["Arguments"] = new JObject
                   {
-                      ["autoStart"] = new JObject { ["name"] = "autoStart", ["argumentType"] = 1, ["value"] = "OFF" },
+                      // real algos store autoStart as argumentType 11 (BOOL); a BYTE holding "OFF" is not a shape the core produces
+                      ["autoStart"] = new JObject { ["name"] = "autoStart", ["argumentType"] = 11, ["value"] = false },
                       ["info"] = new JObject { ["name"] = "info", ["argumentType"] = 23, ["value"] = info },
                   },
               }.ToString(Newtonsoft.Json.Formatting.None),
