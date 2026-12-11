@@ -105,6 +105,7 @@ public sealed class ExchangeInfoStore
                 QuoteAsset = tp.quoteAsset ?? "",
                 MarginAsset = tp.marginAsset ?? "",
                 QuoteName = tp.quoteName ?? "",
+                SymbolCategory = tp.symbolCategory ?? "",
                 Status = tp.status,
                 MinQty = tp.minQty,
                 MaxQty = tp.maxQty,
@@ -502,6 +503,7 @@ public sealed record TradePairSnapshot
     public string QuoteAsset { get; init; } = "";
     public string MarginAsset { get; init; } = "";
     public string QuoteName { get; init; } = "";
+    public string SymbolCategory { get; init; } = "";
     public SymbolStatusType Status { get; init; }
     public double MinQty { get; init; }
     public double MaxQty { get; init; }

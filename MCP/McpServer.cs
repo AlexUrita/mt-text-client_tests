@@ -1117,6 +1117,7 @@ public sealed class McpServer
             "mt_exchange_pairs" => $"exchange pairs{profileSuffix}",
             "mt_exchange_search" => $"exchange search {arguments["query"]?.Value<string>() ?? ""}{profileSuffix}",
             "mt_exchange_pair_detail" => BuildExchangePairDetail(arguments, profileSuffix),
+            "mt_exchange_screen" => BuildExchangeScreenCommand(arguments, profileSuffix),
 
             // Exchange data queries
             "mt_exchange_ticker24" => $"exchange ticker24 {arguments["symbol"]?.Value<string>() ?? ""}{ResolveTicker24Market(arguments)}{profileSuffix}",
@@ -2325,6 +2326,34 @@ public sealed class McpServer
         }
         string? mkt = arguments["market_type"]?.Value<string>();
         if (mkt is "SPOT" or "MARGIN" or "FUTURES" or "DELIVERY") parts.Add(mkt);
+        return string.Join(" ", parts) + profileSuffix;
+    }
+
+    /// <summary>
+    /// mt_exchange_screen → "exchange screen key=value ...". Values are sanitized to the
+    /// characters a number / market / asset / category list can contain, so an argument
+    /// can't inject extra tokens (spaces) or another profile suffix ('@'). Public for tests.
+    /// </summary>
+    public static string BuildExchangeScreenCommand(JObject arguments, string profileSuffix)
+    {
+        var parts = new List<string> { "exchange screen" };
+        string[] keys = { "market", "quote", "min_qav", "max_qav", "max_mark_price", "exclude_categories", "buffer_pct", "limit" };
+        foreach (string key in keys)
+        {
+            JToken? token = arguments[key];
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                continue;
+            }
+            string raw = token.Type == JTokenType.Float
+                ? token.Value<double>().ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : token.ToString();
+            string clean = new string(raw.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == ',' || c == '_' || c == '-').ToArray());
+            if (clean.Length > 0)
+            {
+                parts.Add($"{key}={clean}");
+            }
+        }
         return string.Join(" ", parts) + profileSuffix;
     }
 

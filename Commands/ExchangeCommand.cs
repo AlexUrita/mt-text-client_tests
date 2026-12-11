@@ -19,6 +19,7 @@ namespace MTTextClient.Commands;
 /// exchange klines <symbol> [interval] [limit] — candlestick data
 /// exchange trades <symbol> [limit] — recent trades
 /// exchange leverage-info <symbol> [market] — configured leverage/max leverage/risk limits
+/// exchange screen [key=value ...] — pre-trade pair screen (24h quote volume, mark price, category)
 /// </summary>
 public sealed class ExchangeCommand : ICommand
 {
@@ -28,7 +29,7 @@ public sealed class ExchangeCommand : ICommand
 
     public string Name => "exchange";
     public string Description => "Exchange info: trade pairs, prices, ticker, klines, trades";
-    public string Usage => "exchange pairs|search|detail|summary|limits|ticker24|klines|trades|funding-rate|leverage-info|leverage-brackets";
+    public string Usage => "exchange pairs|search|detail|summary|limits|ticker24|klines|trades|funding-rate|leverage-info|leverage-brackets|screen";
 
     public ExchangeCommand(ConnectionManager manager)
     {
@@ -86,6 +87,7 @@ public sealed class ExchangeCommand : ICommand
             "funding-rate" => FundingRate(conn, subArgs),
             "leverage" or "get-leverage" or "leverage-info" => LeverageInfo(conn, subArgs),
             "leverage-brackets" => LeverageInfo(conn, subArgs),
+            "screen" => Screen(conn, subArgs),
             _ => CommandResult.Fail($"Unknown subcommand: {subCmd}. {Usage}")
         };
     }
@@ -153,6 +155,7 @@ public sealed class ExchangeCommand : ICommand
                 p.ContractSize,
                 p.Qav24h,
                 p.IsTradable,
+                p.SymbolCategory,
             });
         }
 
@@ -622,6 +625,195 @@ public sealed class ExchangeCommand : ICommand
             "1M" or "month" => KlineInterval.MONTH,
             _ => null
         };
+    }
+
+    #endregion
+
+    #region Pair Screen
+
+    // Below this many cached live-market symbols for the market, the screen issues a
+    // full-market live-markets subscribe first (a single-symbol subscribe may have
+    // left only a handful of entries in the store).
+    private const int SCREEN_MIN_LIVE_SYMBOLS = 50;
+    private const int SCREEN_SUBSCRIBE_WAIT_MS = 8_000;
+    private const int SCREEN_STABLE_MS = 1_000;
+
+    /// <summary>
+    /// Pre-trade pair screen — the Market Live filter a trading test applies before it
+    /// picks a symbol:
+    ///   exchange screen [market=FUTURES] [quote=usdt] [min_qav=N] [max_qav=N]
+    ///                   [max_mark_price=N] [exclude_categories=equity,...]
+    ///                   [buffer_pct=10] [limit=10]
+    /// Joins the exchange-info pair list (status, lot size, min notional, category)
+    /// with the cached LiveMarketMetrics (24h quote volume, mark price) and returns
+    /// the matching tradable pairs, highest volume first, each with MinOrderQty — the
+    /// smallest quantity that passes the lot-size and min-notional filters (padded by
+    /// buffer_pct, rounded up to the step). Read-only: places nothing.
+    /// </summary>
+    private CommandResult Screen(CoreConnection conn, string[] subArgs)
+    {
+        Dictionary<string, string> opts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string a in subArgs)
+        {
+            int eq = a.IndexOf('=');
+            if (eq <= 0)
+            {
+                return CommandResult.Fail($"Bad screen argument '{a}'. Usage: exchange screen [market=FUTURES] [quote=usdt] " +
+                    "[min_qav=N] [max_qav=N] [max_mark_price=N] [exclude_categories=equity] [buffer_pct=10] [limit=10]");
+            }
+            opts[a[..eq]] = a[(eq + 1)..];
+        }
+
+        MarketType marketType = MarketType.FUTURES;
+        if (opts.TryGetValue("market", out string? marketText))
+        {
+            if (!Enum.TryParse<MarketType>(marketText, ignoreCase: true, out marketType) ||
+                !Enum.IsDefined(typeof(MarketType), marketType))
+            {
+                return CommandResult.Fail($"Unknown market '{marketText}'. Use FUTURES, SPOT, MARGIN or DELIVERY.");
+            }
+        }
+
+        string? error = null;
+        double ReadNum(string key, double fallback)
+        {
+            if (!opts.TryGetValue(key, out string? text) || string.IsNullOrWhiteSpace(text))
+            {
+                return fallback;
+            }
+            if (double.TryParse(text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double v) && v >= 0)
+            {
+                return v;
+            }
+            error ??= $"'{key}' must be a non-negative number (got '{text}').";
+            return fallback;
+        }
+
+        string[] excludeCategories = opts.TryGetValue("exclude_categories", out string? excl)
+            ? excl.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : new[] { "equity" };
+        PairScreenCriteria criteria = new PairScreenCriteria
+        {
+            QuoteAsset = opts.TryGetValue("quote", out string? q) ? q : "usdt",
+            MinQav24h = ReadNum("min_qav", 0),
+            MaxQav24h = ReadNum("max_qav", double.MaxValue),
+            MaxMarkPrice = ReadNum("max_mark_price", double.MaxValue),
+            ExcludeCategories = excludeCategories,
+            NotionalBufferPct = ReadNum("buffer_pct", 10),
+            Limit = (int)Math.Min(ReadNum("limit", 10), 100),
+        };
+        if (error != null)
+        {
+            return CommandResult.Fail(error);
+        }
+
+        string marketName = marketType.ToString();
+        int CountLive() => conn.LiveMarketStore.GetAll()
+            .Count(e => string.Equals(e.MarketType, marketName, StringComparison.OrdinalIgnoreCase));
+
+        bool subscribed = false;
+        if (CountLive() < SCREEN_MIN_LIVE_SYMBOLS)
+        {
+            conn.SubscribeLiveMarkets(marketType, "", criteria.QuoteAsset);
+            subscribed = true;
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(SCREEN_SUBSCRIBE_WAIT_MS);
+            int last = -1;
+            DateTime stableSince = DateTime.UtcNow;
+            while (DateTime.UtcNow < deadline)
+            {
+                int n = CountLive();
+                if (n != last)
+                {
+                    last = n;
+                    stableSince = DateTime.UtcNow;
+                }
+                else if (n > 0 && (DateTime.UtcNow - stableSince).TotalMilliseconds >= SCREEN_STABLE_MS)
+                {
+                    break;
+                }
+                System.Threading.Thread.Sleep(200);
+            }
+        }
+
+        Dictionary<string, PairLiveMetrics> metrics = new Dictionary<string, PairLiveMetrics>(StringComparer.OrdinalIgnoreCase);
+        DateTime newest = DateTime.MinValue;
+        foreach (LiveMarketEntry e in conn.LiveMarketStore.GetAll())
+        {
+            if (!string.Equals(e.MarketType, marketName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            try
+            {
+                Newtonsoft.Json.Linq.JObject j = Newtonsoft.Json.Linq.JObject.Parse(e.MetricsJson);
+                metrics[e.Symbol.ToLowerInvariant()] = new PairLiveMetrics(
+                    (double?)j["Qav24H"] ?? 0, (double?)j["MarkPrice"] ?? 0);
+                if (e.UpdatedAtUtc > newest)
+                {
+                    newest = e.UpdatedAtUtc;
+                }
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                // A malformed metrics frame only drops that symbol from the screen.
+            }
+        }
+        if (metrics.Count == 0)
+        {
+            return CommandResult.Fail($"[{conn.Name}] No live market metrics for {marketName} " +
+                $"(subscribed={subscribed}, waited up to {SCREEN_SUBSCRIBE_WAIT_MS / 1000}s). Cannot screen pairs.");
+        }
+
+        IReadOnlyList<TradePairSnapshot> pairs = conn.ExchangeInfoStore.GetTradePairs(marketType);
+        Dictionary<string, int> categories = pairs
+            .GroupBy(p => PairScreener.NormalizeCategory(p.SymbolCategory) is { Length: > 0 } c ? c : "(none)")
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count());
+        IReadOnlyList<PairScreenCandidate> hits = PairScreener.Screen(pairs, metrics, criteria);
+
+        object criteriaOut = new
+        {
+            Market = marketName,
+            Quote = criteria.QuoteAsset,
+            MinQav24h = criteria.MinQav24h,
+            MaxQav24h = criteria.MaxQav24h == double.MaxValue ? (double?)null : criteria.MaxQav24h,
+            MaxMarkPrice = criteria.MaxMarkPrice == double.MaxValue ? (double?)null : criteria.MaxMarkPrice,
+            ExcludeCategories = excludeCategories,
+            BufferPct = criteria.NotionalBufferPct,
+        };
+        double metricsAgeSec = Math.Round((DateTime.UtcNow - newest).TotalSeconds, 1);
+        if (hits.Count == 0)
+        {
+            return CommandResult.Fail($"[{conn.Name}] Pair screen: no {marketName} pair matches " +
+                $"(qav {criteria.MinQav24h:N0}–{(criteria.MaxQav24h == double.MaxValue ? "∞" : criteria.MaxQav24h.ToString("N0"))}, " +
+                $"mark ≤ {(criteria.MaxMarkPrice == double.MaxValue ? "∞" : criteria.MaxMarkPrice.ToString())}, " +
+                $"quote {criteria.QuoteAsset}, excluding {string.Join(",", excludeCategories)}); " +
+                $"{metrics.Count} live symbols, {pairs.Count} pairs.");
+        }
+
+        TableBuilder table = new TableBuilder("Symbol", "Category", "Qav24h", "Mark", "MinQty", "Step", "MinNotional", "OrderQty", "OrderNotional");
+        foreach (PairScreenCandidate c in hits)
+        {
+            table.AddRow(c.Symbol, c.Category.Length > 0 ? c.Category : "—", $"{c.Qav24h:N0}", FormatPrice(c.MarkPrice),
+                $"{c.MinQty}", $"{c.StepSize}", $"{c.MinNotional}", $"{c.MinOrderQty}", $"{c.MinOrderNotional}");
+        }
+
+        return CommandResult.Ok(
+            $"[{conn.Name}] Pair screen: {hits.Count} {marketName} pair(s) — pick {hits[0].Symbol} qty {hits[0].MinOrderQty} " +
+            $"(~{hits[0].MinOrderNotional} {criteria.QuoteAsset}); {metrics.Count} live symbols, metrics age {metricsAgeSec}s\n" +
+            table.ToString(),
+            new
+            {
+                Server = conn.Name,
+                Criteria = criteriaOut,
+                LiveSymbols = metrics.Count,
+                MetricsAgeSec = metricsAgeSec,
+                Categories = categories,
+                Returned = hits.Count,
+                Pick = hits[0],
+                Pairs = hits,
+            });
     }
 
     #endregion
