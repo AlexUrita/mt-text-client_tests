@@ -996,6 +996,15 @@ public sealed class McpServer
         }
 
         Newtonsoft.Json.Linq.JToken? profileToken = arguments["profile"];
+        // Every tool declares 'profile' as a string. Any other JSON type used to drop the
+        // @profile suffix and silently run the call on the ACTIVE core — for trade and
+        // algo-save tools that is the wrong exchange. Refuse it instead.
+        if (profileToken != null
+            && profileToken.Type != Newtonsoft.Json.Linq.JTokenType.String
+            && profileToken.Type != Newtonsoft.Json.Linq.JTokenType.Null)
+        {
+            return $"Argument 'profile' must be a string (got {profileToken.Type}); call the tool once per profile.";
+        }
         if (profileToken?.Type == Newtonsoft.Json.Linq.JTokenType.String)
         {
             string val = profileToken.Value<string>() ?? string.Empty;
