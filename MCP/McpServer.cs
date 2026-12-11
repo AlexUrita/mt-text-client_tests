@@ -391,7 +391,10 @@ public sealed class McpServer
         if (tool.StartsWith("mt_fleet", StringComparison.Ordinal))
             return (GateKind.Fleet, null);
 
-        string? profile = (p?["arguments"] as JObject)?["profile"]?.Value<string>();
+        // A non-string profile must not throw here (that surfaced as a misleading -32700 parse
+        // error); it falls through to the conservative gate and ValidateArguments refuses it.
+        JToken? profileToken = (p?["arguments"] as JObject)?["profile"];
+        string? profile = profileToken?.Type == JTokenType.String ? profileToken.Value<string>() : null;
         if (!string.IsNullOrWhiteSpace(profile))
             return (GateKind.Profile, profile);
 
