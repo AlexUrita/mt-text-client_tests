@@ -391,7 +391,10 @@ public sealed class McpServer
         if (tool.StartsWith("mt_fleet", StringComparison.Ordinal))
             return (GateKind.Fleet, null);
 
-        string? profile = (p?["arguments"] as JObject)?["profile"]?.Value<string>();
+        // A non-string profile must not throw here (that surfaced as a misleading -32700 parse
+        // error); it falls through to the conservative gate and ValidateArguments refuses it.
+        JToken? profileToken = (p?["arguments"] as JObject)?["profile"];
+        string? profile = profileToken?.Type == JTokenType.String ? profileToken.Value<string>() : null;
         if (!string.IsNullOrWhiteSpace(profile))
             return (GateKind.Profile, profile);
 
@@ -996,6 +999,15 @@ public sealed class McpServer
         }
 
         Newtonsoft.Json.Linq.JToken? profileToken = arguments["profile"];
+        // Every tool declares 'profile' as a string. Any other JSON type used to drop the
+        // @profile suffix and silently run the call on the ACTIVE core — for trade and
+        // algo-save tools that is the wrong exchange. Refuse it instead.
+        if (profileToken != null
+            && profileToken.Type != Newtonsoft.Json.Linq.JTokenType.String
+            && profileToken.Type != Newtonsoft.Json.Linq.JTokenType.Null)
+        {
+            return $"Argument 'profile' must be a string (got {profileToken.Type}); call the tool once per profile.";
+        }
         if (profileToken?.Type == Newtonsoft.Json.Linq.JTokenType.String)
         {
             string val = profileToken.Value<string>() ?? string.Empty;

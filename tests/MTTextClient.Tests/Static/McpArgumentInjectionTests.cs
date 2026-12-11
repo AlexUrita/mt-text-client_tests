@@ -119,6 +119,25 @@ public sealed class McpArgumentInjectionTests
         resp.Envelope.GetProperty("message").GetString().Should().Contain("unbalanced");
     }
 
+    public static TheoryData<object> NonStringProfiles => new TheoryData<object>
+    {
+        new[] { "okx" },
+        42,
+        true,
+        new { name = "okx" },
+    };
+
+    [Theory]
+    [MemberData(nameof(NonStringProfiles))]
+    public async Task A_non_string_profile_is_refused_instead_of_falling_back_to_the_active_core(object profile)
+    {
+        var resp = await _mcp.CallTool("mt_algos_save", new { id = "123", profile });
+
+        resp.IsRpcError.Should().BeTrue("a non-string profile must not silently target the active core");
+        resp.Envelope.GetProperty("code").GetInt32().Should().Be(-32602);
+        resp.Envelope.GetProperty("message").GetString().Should().Contain("Argument 'profile' must be a string");
+    }
+
     [Fact]
     public async Task A_profile_array_element_cannot_confirm_a_batch()
     {
