@@ -76,8 +76,8 @@ public sealed class ToolDispatchPathTests
     public void Stub_option_keeps_both_watchdog_tools_advertised()
     {
         // Pins the stub option: stub, not removal.
-        _mcp.ToolNames.Count.Should().Be(278,
-            because: "the stub option keeps the advertised catalogue at 278 tools (265 + 13 diagnostics)");
+        _mcp.ToolNames.Count.Should().Be(279,
+            because: "the stub option keeps the advertised catalogue at 279 tools (266 + 13 diagnostics)");
         _mcp.ToolNames.Should().Contain(new[] { "mt_watchdog_status", "mt_watchdog_token_update" });
         ConfirmGate.IsConfirmRequired("mt_watchdog_status").Should().BeFalse(
             because: "status is read-only and has no confirm property");

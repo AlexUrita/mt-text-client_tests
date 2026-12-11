@@ -152,6 +152,22 @@ public static class ToolRegistry
             Prop("market_type", "string", "Market type (e.g. FUTURES, SPOT, DELIVERY, MARGIN)"),
             Prop("profile", "string", "Target server profile"));
 
+        yield return Tool("mt_exchange_screen",
+            "Pre-trade pair screen (Market Live filter): returns tradable pairs whose 24h quote volume " +
+            "and mark price (from live market metrics) are inside the given window, excluding the given " +
+            "symbol categories (default: equity), highest volume first. Each pair carries MinOrderQty — the " +
+            "smallest quantity that passes the lot-size and min-notional filters (padded by buffer_pct, " +
+            "rounded up to the step). data.Pick is the first match. Read-only.",
+            Prop("market", "string", "Market type: FUTURES, SPOT, MARGIN, DELIVERY (default: FUTURES)"),
+            Prop("quote", "string", "Quote asset (default: usdt)"),
+            Prop("min_qav", "number", "Minimum 24h quote volume (e.g. 50000000)"),
+            Prop("max_qav", "number", "Maximum 24h quote volume (e.g. 300000000)"),
+            Prop("max_mark_price", "number", "Maximum mark price (e.g. 5)"),
+            Prop("exclude_categories", "string", "Comma-separated symbol categories to exclude (default: equity)"),
+            Prop("buffer_pct", "number", "Percent added over the min notional when sizing MinOrderQty (default: 10)"),
+            Prop("limit", "number", "Maximum pairs returned (default: 10, max 100)"),
+            Prop("profile", "string", "Target server profile"));
+
         // ── Exchange Data ──
         yield return Tool("mt_exchange_ticker24",
             "Get 24h ticker price statistics for a symbol. Returns price change, high/low, volume, trade count. market_type FUTURES or SPOT; when omitted, FUTURES is preferred for symbols on several markets.",
