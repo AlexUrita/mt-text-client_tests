@@ -51,9 +51,9 @@ public sealed class MtCore26721WireLayoutUnitTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    public void Vendor_pin_is_core_26832()
+    public void Vendor_pin_is_core_26869()
     {
-        CoreStatusStore.ExpectedCoreBuild.Should().Be("0.7.26832");
+        CoreStatusStore.ExpectedCoreBuild.Should().Be("0.7.26869");
     }
 
     [Fact]

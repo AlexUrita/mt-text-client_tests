@@ -7,6 +7,19 @@ Versions follow [SemVer](https://semver.org).
 
 ---
 
+## Unreleased
+
+### MTCore 0.7.26869 vendor upgrade
+
+Re-pinned every RID's `MTShared.dll` to 0.7.26869 (x64 RIDs: the win-x64 build
+bytes, matching the `MoonTrader-windows-x86_64-version_726869.exe` installer;
+arm64 RIDs: the same assembly, PE Machine normalized). The wire format is
+unchanged from 0.7.26832: the public API, every type's fields, enum values and
+method IL are identical, and only the `MTShared.BuildInfo` version constants
+differ. No call-site changes; `ExpectedCoreBuild` is now `0.7.26869`.
+`LiteNetLib.dll` is unchanged. The macOS/Linux archive URLs still reference
+725925 (726869 is not published).
+
 ## 0.11.0 — release candidate (2026-12-01)
 
 ### Algorithm type coverage and honest write outcomes
