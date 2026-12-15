@@ -148,6 +148,51 @@ public sealed class TpslReadEvidenceUnitTests
     }
 
     [Fact]
+    public void Cancel_many_counts_an_id_that_leaves_the_book_after_the_ack_as_cancelled()
+    {
+        // The Core acks at once, but the first book read after the cancel still
+        // lists the entry and only the next one drops it (the live binance-server
+        // case: the id cancelled last was listed by the one immediate read). The
+        // settle poll must see it go. Driven by read count, not by time.
+        using Rig rig = Rig.Scripted(answerReads: true, Target);
+        int readsAtDispatch = -1;
+        rig.Core!.NextNotification = new TPSLCancelNotificationData { success = true, message = "" };
+        rig.Core.OnCancelDispatched = () => Volatile.Write(ref readsAtDispatch, rig.Core.TpslReadsAnswered);
+        rig.Core.AfterTpslReadAnswered = () =>
+        {
+            int atDispatch = Volatile.Read(ref readsAtDispatch);
+            if (atDispatch >= 0 && rig.Core.TpslReadsAnswered > atDispatch)
+            {
+                rig.Core.Book.Remove(Target);
+            }
+        };
+
+        CommandResult result = rig.Run("cancel-many", Target.ToString(), "--confirm");
+
+        result.Success.Should().BeTrue();
+        result.Message.Should().Contain("1 confirmed, 0 not confirmed");
+        rig.Core.TpslReadsAnswered.Should().BeGreaterThan(2, "the settle poll re-reads the book");
+        string json = Newtonsoft.Json.Linq.JObject.FromObject(result.Data!).ToString();
+        json.Should().Contain("\"outcome\": \"cancelled\"");
+        json.Should().NotContain("unconfirmed");
+    }
+
+    [Fact]
+    public void Cancel_many_with_an_id_that_never_leaves_the_book_stays_unconfirmed()
+    {
+        // An OK ack alone never proves the removal.
+        using Rig rig = Rig.Scripted(answerReads: true, Target);
+        rig.Core!.NextNotification = new TPSLCancelNotificationData { success = true, message = "" };
+
+        CommandResult result = rig.Run("cancel-many", Target.ToString(), "--confirm");
+
+        result.Message.Should().Contain("0 confirmed, 1 not confirmed");
+        string json = Newtonsoft.Json.Linq.JObject.FromObject(result.Data!).ToString();
+        json.Should().Contain("\"outcome\": \"unconfirmed\"");
+        json.Should().NotContain("\"outcome\": \"cancelled\"");
+    }
+
+    [Fact]
     public void Panic_with_no_book_read_is_read_failed_not_not_found()
     {
         using Rig rig = Rig.Scripted(answerReads: false);
@@ -313,7 +358,9 @@ public sealed class TpslReadEvidenceUnitTests
     {
         private readonly ConcurrentDictionary<int, WeakDelegate<Action<TPSLInfoListData>>> _tpslReads;
         private readonly ConcurrentDictionary<int, WeakDelegate<Delegate>> _notifications;
-        private readonly HashSet<int> _seenReads = new();
+        // Keyed by registration, not subscription id: the vendor client reuses a
+        // freed id, so a repeated read (settle poll) arrives under the same key.
+        private readonly HashSet<object> _seenReads = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<int> _seenNotifications = new();
         private readonly Thread _thread;
         private volatile bool _running = true;
@@ -324,6 +371,7 @@ public sealed class TpslReadEvidenceUnitTests
         public volatile bool AnswerTpslReads = true;
         public volatile object? NextNotification;
         public Action? OnCancelDispatched;
+        public Action? AfterTpslReadAnswered;
 
         public int TpslReadsAnswered => Volatile.Read(ref _answered);
         public int CancelDispatches => Volatile.Read(ref _dispatches);
@@ -359,7 +407,7 @@ public sealed class TpslReadEvidenceUnitTests
 
                 foreach (KeyValuePair<int, WeakDelegate<Action<TPSLInfoListData>>> read in _tpslReads)
                 {
-                    if (!_seenReads.Add(read.Key)) continue;
+                    if (!_seenReads.Add(read.Value)) continue;
                     if (!AnswerTpslReads) continue;
 
                     var list = new TPSLInfoListData { isUpdate = false };
@@ -379,6 +427,7 @@ public sealed class TpslReadEvidenceUnitTests
 
                     Interlocked.Increment(ref _answered);
                     read.Value.Invoke(list);
+                    AfterTpslReadAnswered?.Invoke();
                 }
 
                 Thread.Sleep(5);
@@ -397,6 +446,8 @@ public sealed class TpslReadEvidenceUnitTests
         private readonly HashSet<long> _ids = new();
 
         public void Add(long id) { lock (_ids) { _ids.Add(id); } }
+
+        public void Remove(long id) { lock (_ids) { _ids.Remove(id); } }
 
         public long[] Snapshot() { lock (_ids) { return _ids.OrderBy(x => x).ToArray(); } }
     }

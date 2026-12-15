@@ -9,6 +9,18 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `tpsl cancel-many` no longer reports the last id unconfirmed while it is leaving the book
+
+`tpsl cancel-many` checked the TPSL book with one read immediately after the
+last cancel's ack, so the id cancelled last (the one with the least time to
+leave) could still be listed: live on binance-server, 3 cancels reported
+`2 confirmed, 1 not confirmed` with an OK ack on the third, and the next
+`tpsl list` a second later was empty. It now polls the book like the single
+`tpsl cancel` does (every 750 ms, up to 6 s) until every dispatched id is gone,
+confirmed by two consecutive settled reads. An OK ack alone still never counts
+as a cancellation, and a dispatched id still listed when the window ends stays
+`unconfirmed`.
+
 ### `tpsl join` now reaches the core and reports the real outcome
 
 `mt_tpsl_join` sent its `TPSLInfoListData` with the list-level
