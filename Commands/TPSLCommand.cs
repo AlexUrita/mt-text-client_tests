@@ -569,11 +569,22 @@ public sealed class TPSLCommand : ICommand
             sent.Add((id, null, true, conn.CancelTPSL(id, timeoutMs: 4_000)));
         }
 
-        // One post-loop book read is the source of truth: any id no longer in the
-        // book is cancelled regardless of whether its (version-fragile) ack arrived.
-        // If that read produced no list, every dispatched row is unconfirmed —
-        // an empty cache is not evidence of removal.
-        bool readAfter = TpslBookRead.TryRead(conn, 5_000);
+        // The post-loop book is the source of truth: any id no longer in the book
+        // is cancelled regardless of whether its (version-fragile) ack arrived.
+        // Poll it like the single cancel does — the id dispatched last has had the
+        // least time to leave the book, and one immediate read reported it
+        // unconfirmed although the next list showed it gone. If the final read
+        // produced no list, every dispatched row is unconfirmed — an empty cache
+        // is not evidence of removal.
+        var dispatchedIds = new List<long>();
+        foreach ((long id, string? parseError, bool dispatched, NotificationMessageData? _) in sent)
+        {
+            if (parseError == null && dispatched)
+            {
+                dispatchedIds.Add(id);
+            }
+        }
+        bool readAfter = WaitForTpslIdsGone(conn, dispatchedIds, 6_000, 750);
 
         var rows = new List<object>();
         int ok = 0, fail = 0;
@@ -984,6 +995,47 @@ public sealed class TPSLCommand : ICommand
             if (sw.ElapsedMilliseconds >= timeoutMs) { return (false, anyRead); }
             System.Threading.Thread.Sleep(pollMs);
         }
+    }
+
+    /// <summary>Poll the TPSL book until every id in <paramref name="ids"/> is gone
+    /// (confirmed by two consecutive settled reads) or the window ends. Returns
+    /// whether the final state rests on a list the store still holds — the
+    /// caller then reads each id's presence from the store.</summary>
+    private static bool WaitForTpslIdsGone(CoreConnection conn, IReadOnlyList<long> ids, int timeoutMs, int pollMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            bool read = TpslBookRead.TryRead(conn, 2_000);
+            if (read && AllTpslAbsent(conn, ids))
+            {
+                if (ids.Count == 0)
+                {
+                    return true;
+                }
+                if (TpslBookRead.ConfirmAbsent(conn, ids[0], 2_000) && AllTpslAbsent(conn, ids))
+                {
+                    return TpslBookRead.StillHeld(conn);
+                }
+            }
+            if (sw.ElapsedMilliseconds >= timeoutMs)
+            {
+                return read && TpslBookRead.StillHeld(conn);
+            }
+            System.Threading.Thread.Sleep(pollMs);
+        }
+    }
+
+    private static bool AllTpslAbsent(CoreConnection conn, IReadOnlyList<long> ids)
+    {
+        foreach (long id in ids)
+        {
+            if (conn.TPSLStore!.GetById(id) != null)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// <summary>Signature of the whole TPSL book (sorted ids + per-entry split /
