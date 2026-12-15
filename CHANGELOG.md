@@ -9,6 +9,15 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Vendor re-pin: MTShared 0.7.26869 → 0.7.26893
+
+`MTShared.dll` is re-pinned to MTCore **0.7.26893** (regression sprint 33) on all
+5 RIDs, with `ExpectedCoreBuild` in lockstep. It is a version-only rebuild: the
+public API diff is empty (941 → 941 types), and a deep diff (all fields with
+constant/enum values, attributes and every method's IL) differs only in the four
+`MTShared.BuildInfo` version constants. No call-site migration. `LiteNetLib.dll`
+is unchanged.
+
 ### `tpsl cancel-many` no longer reports the last id unconfirmed while it is leaving the book
 
 `tpsl cancel-many` checked the TPSL book with one read immediately after the
