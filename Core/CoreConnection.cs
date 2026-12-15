@@ -3159,25 +3159,7 @@ public sealed class CoreConnection : IDisposable
         TPSLInfoListData tpslData, int timeoutMs = 10_000)
     {
         if (_udpClient == null) { return null; }
-        // Vendor's wire layer binds each entry by the full identity tuple
-        // (marketType / symbol / side / qty / entryPrice / settings), not the
-        // id alone — same constraint already documented on CancelTPSL.
-        // Echo the cached record for any id-only stub so a JOIN request issued
-        // straight from the CLI succeeds without the caller having to assemble
-        // the full payload.
-        if (tpslData.infoData != null)
-        {
-            for (int i = 0; i < tpslData.infoData.Count; i++)
-            {
-                var entry = tpslData.infoData[i];
-                TPSLInfoData? cached = TPSLStore.GetRawById(entry.id);
-                if (cached != null)
-                {
-                    cached.requestExchangeType = Profile.Exchange;
-                    tpslData.infoData[i] = cached;
-                }
-            }
-        }
+        PrepareJoinRequest(tpslData, Profile.Exchange, TPSLStore.GetRawById);
         // TPSL join response reuses OrderJoinNotificationData (per BotClient ServicesController).
         return SendAndAwaitNotification<OrderJoinNotificationData>(
             send: () => _udpClient.SendJoinRequest(tpslData, NetworkMessagePriority.HIGH),
@@ -3187,6 +3169,41 @@ public sealed class CoreConnection : IDisposable
                 msgString = n.message ?? string.Empty,
             },
             timeoutMs: timeoutMs);
+    }
+
+    /// <summary>
+    /// Stamp a TPSL JOIN request before it goes on the wire.
+    /// (1) The LIST itself carries <c>requestExchangeType</c> and the core routes the
+    /// join by it. Left at its default the core silently drops the request (live
+    /// 2026-12-14, binance-server: no ack, book unchanged, while orders_join on the
+    /// same parts applied). (2) The vendor binds each entry by the full identity
+    /// tuple (marketType / symbol / side / qty / entryPrice / settings), not the id
+    /// alone (same constraint as CancelTPSL), so id-only stubs are replaced by the
+    /// cached record.
+    /// <para>Public only because the test project has no InternalsVisibleTo.</para>
+    /// </summary>
+    public static void PrepareJoinRequest(
+        TPSLInfoListData tpslData, ExchangeType exchange, Func<Int64, TPSLInfoData?> lookup)
+    {
+        tpslData.requestExchangeType = exchange;
+        if (tpslData.infoData == null)
+        {
+            return;
+        }
+        for (int i = 0; i < tpslData.infoData.Count; i++)
+        {
+            TPSLInfoData entry = tpslData.infoData[i];
+            TPSLInfoData? cached = lookup(entry.id);
+            if (cached != null)
+            {
+                cached.requestExchangeType = exchange;
+                tpslData.infoData[i] = cached;
+            }
+            else
+            {
+                entry.requestExchangeType = exchange;
+            }
+        }
     }
 
     public NotificationMessageData? SplitTPSL(

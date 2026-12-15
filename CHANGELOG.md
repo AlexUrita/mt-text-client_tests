@@ -9,6 +9,20 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `tpsl join` now reaches the core and reports the real outcome
+
+`mt_tpsl_join` sent its `TPSLInfoListData` with the list-level
+`requestExchangeType` unset (only the entries carried it), so MTCore dropped
+the request silently: no ack, TPSL book unchanged, while `orders_join` on the
+same parts applied. The list is now stamped with the profile's exchange
+(`CoreConnection.PrepareJoinRequest`). The core's reply still cannot prove a
+join (live on 0.7.26869: binance replies OK with an empty message, bybit and
+okx reply ERROR with an empty message, and the merge applied on all three), so
+the outcome is attributed from the TPSL book (`TpslJoinEvidence`): every
+requested part gone and exactly one new entry on the same symbol and side with
+their total qty. The result now carries `NewId`, `Qty`, `TpslAfter` and the
+raw core reply.
+
 ### MTCore 0.7.26869 vendor upgrade
 
 Re-pinned every RID's `MTShared.dll` to 0.7.26869 (x64 RIDs: the win-x64 build

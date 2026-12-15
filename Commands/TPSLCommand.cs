@@ -326,6 +326,7 @@ public sealed class TPSLCommand : ICommand
                 "read_failed");
         }
         string beforeSig = TpslBookSignature(conn);
+        List<TPSLPositionSnapshot> beforeBook = (conn.TPSLStore?.GetAll() ?? Array.Empty<TPSLPositionSnapshot>()).ToList();
 
         NotificationMessageData? result = conn.JoinTPSL(tpslData, timeoutMs: 4_000);
         string? ackText = result?.msgString;
@@ -348,6 +349,38 @@ public sealed class TPSLCommand : ICommand
                 (result != null && result.IsOk
                     ? $" — {result.notificationCode}"
                     : " (verified via TPSL book change; wire ack not received)"));
+        }
+
+        // The reply cannot prove a join either way (live 2026-12-14, 0.7.26869): a
+        // routed join replies OK + EMPTY message on binance-server and ERROR + EMPTY
+        // message on bybit-server / okx-server while the merge DID apply. So
+        // attribute the change from the book: every requested part gone and exactly
+        // one new entry on the same symbol/side carrying their total qty.
+        if (changed && result != null)
+        {
+            IReadOnlyList<TPSLPositionSnapshot> afterBook =
+                conn.TPSLStore?.GetAll() ?? Array.Empty<TPSLPositionSnapshot>();
+            TPSLPositionSnapshot? merged = TpslJoinEvidence.FindMergedEntry(beforeBook, afterBook, ids);
+            if (merged != null)
+            {
+                return CommandResult.Ok(
+                    $"[{conn.Name}] TPSL join [{idList}]: applied — verified via TPSL book " +
+                    $"({ids.Count} → 1 TPSL for {merged.Symbol}, new ID {merged.Id}, qty {merged.Qty:0.########}); " +
+                    $"core reply: {result.notificationCode}" +
+                    (string.IsNullOrEmpty(result.msgString) ? " (empty)" : $" ({result.msgString})"),
+                    new
+                    {
+                        Server = conn.Name,
+                        Action = "JOIN",
+                        JoinedIds = ids,
+                        NewId = merged.Id,
+                        Symbol = merged.Symbol,
+                        Qty = merged.Qty,
+                        TpslAfter = afterBook.Count(a => string.Equals(a.Symbol, merged.Symbol, StringComparison.OrdinalIgnoreCase)),
+                        CoreReplyCode = result.notificationCode.ToString(),
+                        CoreReply = string.IsNullOrEmpty(result.msgString) ? "(empty reply)" : result.msgString,
+                    });
+            }
         }
 
         if (changed)
