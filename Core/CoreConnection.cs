@@ -1889,6 +1889,29 @@ public sealed class CoreConnection : IDisposable
 
     #region Market Data Subscriptions
 
+    // Market-data subscriptions — three wire rules, all proven live 2026-12-16 (core 0.7.26893):
+    //  * The symbol goes on the wire LOWERCASE (the CORE keys symbols lowercase — the panic-sell
+    //    precedent). With `BTCUSDT` the core never streamed trades; with `btcusdt` it did. Cache
+    //    keys keep the caller's (uppercase) symbol so reads and status rows are unchanged.
+    //  * A NEW subscription passes requestID -1 ("allocate"). Passing 0 made every subscription of
+    //    a kind share id 0: callbacks overwrote each other, status showed NotSubscribed, and
+    //    Unsubscribe* never sent (it skips id 0).
+    //  * The SDK keeps callbacks as WeakDelegate and drops dead ones. These lambdas capture locals
+    //    (a closure only the SDK references weakly), so they are held here until unsubscribe.
+    private readonly ConcurrentDictionary<string, Delegate> _marketDataCallbacks = new();
+
+    /// <summary>The symbol as the CORE keys it on the wire.</summary>
+    public static string WireSymbol(string symbol)
+    {
+        return (symbol ?? string.Empty).ToLowerInvariant();
+    }
+
+    /// <summary>requestID for a (re)subscribe: reuse a live id, else -1 so the SDK allocates one.</summary>
+    public static int SubscribeRequestId(int existingId)
+    {
+        return existingId > 0 ? existingId : -1;
+    }
+
     public void SubscribeTrades(ExchangeType exchange, MarketType marketType, string symbol)
     {
         if (_udpClient == null)
@@ -1897,24 +1920,24 @@ public sealed class CoreConnection : IDisposable
         }
 
         string key = $"{exchange}:{marketType}:{symbol}";
-        int existingId = 0;
-        _tradeSubscriptionIds.TryGetValue(key, out existingId);
+        _tradeSubscriptionIds.TryGetValue(key, out int existingId);
+
+        Action<TradeListData> callback = (TradeListData data) =>
+        {
+            if (data.trades == null)
+            {
+                return;
+            }
+
+            foreach (TradeUpdateData trade in data.trades)
+            {
+                MarketDataStore.UpdateTrade(key, trade);
+            }
+        };
+        _marketDataCallbacks[$"trade:{key}"] = callback;
 
         int newId = _udpClient.SendTradeSubscribe(
-            exchange, marketType, symbol,
-            (TradeListData data) =>
-            {
-                if (data.trades == null)
-                {
-                    return;
-                }
-
-                foreach (TradeUpdateData trade in data.trades)
-                {
-                    MarketDataStore.UpdateTrade(key, trade);
-                }
-            },
-            existingId);
+            exchange, marketType, WireSymbol(symbol), callback, SubscribeRequestId(existingId));
 
         _tradeSubscriptionIds[key] = newId;
     }
@@ -1922,9 +1945,10 @@ public sealed class CoreConnection : IDisposable
     public void UnsubscribeTrades(ExchangeType exchange, MarketType marketType, string symbol)
     {
         string key = $"{exchange}:{marketType}:{symbol}";
-        if (_udpClient != null && _tradeSubscriptionIds.TryRemove(key, out int subId) && subId != 0)
+        _marketDataCallbacks.TryRemove($"trade:{key}", out _);
+        if (_udpClient != null && _tradeSubscriptionIds.TryRemove(key, out int subId) && subId > 0)
         {
-            _udpClient.SendTradeUnsubscribe(ref subId, exchange, marketType, symbol);
+            _udpClient.SendTradeUnsubscribe(ref subId, exchange, marketType, WireSymbol(symbol));
         }
     }
 
@@ -1936,16 +1960,16 @@ public sealed class CoreConnection : IDisposable
         }
 
         string key = $"{exchange}:{marketType}:{symbol}";
-        int existingId = 0;
-        _depthSubscriptionIds.TryGetValue(key, out existingId);
+        _depthSubscriptionIds.TryGetValue(key, out int existingId);
+
+        Action<DepthUpdateData> callback = (DepthUpdateData data) =>
+        {
+            MarketDataStore.UpdateDepth(key, data);
+        };
+        _marketDataCallbacks[$"depth:{key}"] = callback;
 
         int newId = _udpClient.SendDepthSubscribe(
-            exchange, marketType, symbol, false, false,
-            (DepthUpdateData data) =>
-            {
-                MarketDataStore.UpdateDepth(key, data);
-            },
-            existingId);
+            exchange, marketType, WireSymbol(symbol), false, false, callback, SubscribeRequestId(existingId));
 
         _depthSubscriptionIds[key] = newId;
     }
@@ -1953,9 +1977,10 @@ public sealed class CoreConnection : IDisposable
     public void UnsubscribeDepth(ExchangeType exchange, MarketType marketType, string symbol)
     {
         string key = $"{exchange}:{marketType}:{symbol}";
-        if (_udpClient != null && _depthSubscriptionIds.TryRemove(key, out int subId) && subId != 0)
+        _marketDataCallbacks.TryRemove($"depth:{key}", out _);
+        if (_udpClient != null && _depthSubscriptionIds.TryRemove(key, out int subId) && subId > 0)
         {
-            _udpClient.SendDepthUnsubscribe(ref subId, exchange, marketType, symbol, false, false);
+            _udpClient.SendDepthUnsubscribe(ref subId, exchange, marketType, WireSymbol(symbol), false, false);
         }
     }
 
@@ -1967,16 +1992,16 @@ public sealed class CoreConnection : IDisposable
         }
 
         string key = $"{exchange}:{marketType}:{symbol}";
-        int existingId = 0;
-        _markPriceSubscriptionIds.TryGetValue(key, out existingId);
+        _markPriceSubscriptionIds.TryGetValue(key, out int existingId);
+
+        Action<MarkPriceUpdateData> callback = (MarkPriceUpdateData data) =>
+        {
+            MarketDataStore.UpdateMarkPrice(key, data);
+        };
+        _marketDataCallbacks[$"mark:{key}"] = callback;
 
         int newId = _udpClient.SendMarkPriceSubscribe(
-            exchange, marketType, symbol,
-            (MarkPriceUpdateData data) =>
-            {
-                MarketDataStore.UpdateMarkPrice(key, data);
-            },
-            existingId);
+            exchange, marketType, WireSymbol(symbol), callback, SubscribeRequestId(existingId));
 
         _markPriceSubscriptionIds[key] = newId;
     }
@@ -1984,9 +2009,10 @@ public sealed class CoreConnection : IDisposable
     public void UnsubscribeMarkPrice(ExchangeType exchange, MarketType marketType, string symbol)
     {
         string key = $"{exchange}:{marketType}:{symbol}";
-        if (_udpClient != null && _markPriceSubscriptionIds.TryRemove(key, out int subId) && subId != 0)
+        _marketDataCallbacks.TryRemove($"mark:{key}", out _);
+        if (_udpClient != null && _markPriceSubscriptionIds.TryRemove(key, out int subId) && subId > 0)
         {
-            _udpClient.SendMarkPriceUnsubscribe(ref subId, exchange, marketType, symbol);
+            _udpClient.SendMarkPriceUnsubscribe(ref subId, exchange, marketType, WireSymbol(symbol));
         }
     }
 
@@ -1998,24 +2024,24 @@ public sealed class CoreConnection : IDisposable
         }
 
         string key = $"{exchange}:{marketType}:{symbol}:{interval}";
-        int existingId = 0;
-        _klineSubscriptionIds.TryGetValue(key, out existingId);
+        _klineSubscriptionIds.TryGetValue(key, out int existingId);
+
+        Action<KlineListData> callback = (KlineListData data) =>
+        {
+            if (data.klines == null)
+            {
+                return;
+            }
+
+            foreach (KlineUpdateData kline in data.klines)
+            {
+                MarketDataStore.UpdateKline(key, kline);
+            }
+        };
+        _marketDataCallbacks[$"kline:{key}"] = callback;
 
         int newId = _udpClient.SendKlineSubscribe(
-            exchange, marketType, symbol, interval,
-            (KlineListData data) =>
-            {
-                if (data.klines == null)
-                {
-                    return;
-                }
-
-                foreach (KlineUpdateData kline in data.klines)
-                {
-                    MarketDataStore.UpdateKline(key, kline);
-                }
-            },
-            existingId);
+            exchange, marketType, WireSymbol(symbol), interval, callback, SubscribeRequestId(existingId));
 
         _klineSubscriptionIds[key] = newId;
     }
@@ -2023,9 +2049,10 @@ public sealed class CoreConnection : IDisposable
     public void UnsubscribeKlines(ExchangeType exchange, MarketType marketType, string symbol, KlineInterval interval)
     {
         string key = $"{exchange}:{marketType}:{symbol}:{interval}";
-        if (_udpClient != null && _klineSubscriptionIds.TryRemove(key, out int subId) && subId != 0)
+        _marketDataCallbacks.TryRemove($"kline:{key}", out _);
+        if (_udpClient != null && _klineSubscriptionIds.TryRemove(key, out int subId) && subId > 0)
         {
-            _udpClient.SendKlineUnsubscribe(ref subId, exchange, marketType, symbol, interval);
+            _udpClient.SendKlineUnsubscribe(ref subId, exchange, marketType, WireSymbol(symbol), interval);
         }
     }
 
@@ -2036,20 +2063,21 @@ public sealed class CoreConnection : IDisposable
             return;
         }
 
-        _tickerSubscriptionId = _udpClient.SendTickerSubscribe(
-            exchange, marketType,
-            (NetworkMessageType msgType, NetworkData data) =>
+        Action<NetworkMessageType, NetworkData> callback = (NetworkMessageType msgType, NetworkData data) =>
+        {
+            if (data is TickerListData tickerList && tickerList.tickers != null)
             {
-                if (data is TickerListData tickerList && tickerList.tickers != null)
+                foreach (KeyValuePair<string, TickerUpdateData> kvp in tickerList.tickers)
                 {
-                    foreach (KeyValuePair<string, TickerUpdateData> kvp in tickerList.tickers)
-                    {
-                        string key = $"{exchange}:{marketType}:{kvp.Key}";
-                        MarketDataStore.UpdateTicker(key, kvp.Value);
-                    }
+                    string key = $"{exchange}:{marketType}:{kvp.Key}";
+                    MarketDataStore.UpdateTicker(key, kvp.Value);
                 }
-            },
-            _tickerSubscriptionId);
+            }
+        };
+        _marketDataCallbacks["ticker"] = callback;
+
+        _tickerSubscriptionId = _udpClient.SendTickerSubscribe(
+            exchange, marketType, callback, SubscribeRequestId(_tickerSubscriptionId));
     }
 
     /// <summary>Snapshot-prime the ticker cache for a market without leaving
@@ -2102,7 +2130,8 @@ public sealed class CoreConnection : IDisposable
 
     public void UnsubscribeTicker(ExchangeType exchange, MarketType marketType)
     {
-        if (_udpClient != null && _tickerSubscriptionId != 0)
+        _marketDataCallbacks.TryRemove("ticker", out _);
+        if (_udpClient != null && _tickerSubscriptionId > 0)
         {
             _udpClient.SendTickerUnsubscribe(ref _tickerSubscriptionId, exchange, marketType);
         }

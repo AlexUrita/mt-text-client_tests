@@ -9,6 +9,15 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Market-data subscriptions: lowercase wire symbol, allocated ids, held callbacks
+
+`mt_marketdata_*_subscribe` replied "Subscribed" but no stream ever updated (live 2026-12-16, core 0.7.26893): `mt_subscriptions_status` showed every `market:*` key `NotSubscribed` with id 0, trades and mark price stayed empty, and depth/klines only held their initial snapshot. Three client causes, all in `CoreConnection`:
+
+- **Symbol casing:** the symbol went on the wire uppercase; the CORE keys symbols lowercase (the panic-sell precedent). Same build, same 8 s: `BTCUSDT` streamed 0 trades, `btcusdt` streamed 100. `WireSymbol()` now lowercases for subscribe and unsubscribe; cache keys keep the caller's symbol.
+- **Request id 0:** new subscriptions passed requestID `0` instead of `-1` (the SDK's "allocate" default), so every subscription of a kind shared id 0 (callbacks overwrote each other, status showed `NotSubscribed`, and `Unsubscribe*` never sent because it skips id 0). `SubscribeRequestId()` passes `-1` for a new subscription.
+- **Callback lifetime:** the SDK holds callbacks as `WeakDelegate` and skips dead ones; these lambdas capture locals, so nothing kept them alive past a GC. They are now held in `_marketDataCallbacks` until unsubscribe. Ticker gets the same id/lifetime fix.
+
+Mark price is tracked separately: it still delivered nothing in the live experiment with all three fixes applied.
 ### Vendor re-pin: MTShared 0.7.26893 → 0.7.26899
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26899** (regression sprint 33, the first **public** build since 0.7.26262: `BuildInfo.IsPublic = true`) on all five RIDs; arm64 RIDs PE-patched with `scripts/patch_mtshared_arm64.py`. Version-only rebuild: the reflector diff is empty (0 added / removed / changed types), and a decompiled-source diff shows only the build constants, version strings and the public flag. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26899.
