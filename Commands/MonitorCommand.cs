@@ -32,6 +32,24 @@ public sealed class MonitorCommand : ICommand
 
     public CommandResult Execute(string[] args)
     {
+        // `@profile` routes to that connection (the MCP layer appends it for every
+        // mt_monitor_* call). It used to be ignored: every call answered for the ACTIVE
+        // connection, even for an unknown profile.
+        string? targetProfile = null;
+        List<string> cleanArgs = new List<string>();
+        foreach (string arg in args)
+        {
+            if (arg.StartsWith('@') && arg.Length > 1)
+            {
+                targetProfile = arg[1..];
+            }
+            else
+            {
+                cleanArgs.Add(arg);
+            }
+        }
+        args = cleanArgs.ToArray();
+
         if (args.Length == 0)
         {
             return CommandResult.Fail(
@@ -45,11 +63,18 @@ public sealed class MonitorCommand : ICommand
         }
 
         string sub = args[0].ToLowerInvariant();
-        var conn = _manager.ActiveConnection;
+        CoreConnection? conn = _manager.Resolve(targetProfile);
 
         if (conn == null)
         {
-            return CommandResult.Fail("Not connected to any server. Use 'connect <profile>' first.");
+            return targetProfile != null
+                ? CommandResult.Fail($"No connection '{targetProfile}'. Use 'status' to see connections.")
+                : CommandResult.Fail("Not connected to any server. Use 'connect <profile>' first.");
+        }
+
+        if (!conn.IsConnected)
+        {
+            return CommandResult.Fail($"[{conn.Name}] Not connected.");
         }
 
         return sub switch
