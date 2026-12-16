@@ -18,6 +18,17 @@ public static class TpslJoinEvidence
 {
     private const double QTY_TOLERANCE = 1e-9;
 
+    /// <summary>
+    /// Whether the core reply leaves room to attribute a book change from evidence.
+    /// OK (any text) and ERROR with an EMPTY message are the live false-negative shapes;
+    /// an ERROR that carries text is a real answer the classifier didn't recognise, so a
+    /// coincident book change must not turn it into "applied".
+    /// </summary>
+    public static bool ReplyAllowsBookAttribution(bool isOk, string? message)
+    {
+        return isOk || string.IsNullOrWhiteSpace(message);
+    }
+
     /// <summary>The merged entry, or null when the book change is not this join.</summary>
     public static TPSLPositionSnapshot? FindMergedEntry(
         IReadOnlyList<TPSLPositionSnapshot> before,

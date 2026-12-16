@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `tpsl join`: an ERROR reply with text is never reported as applied
+
+The book-evidence path (added because a routed join replies ERROR + empty message on bybit/okx while the merge applies) accepted ANY non-OK reply. An ERROR carrying a real message, plus an unrelated book change that happened to match, could be reported as "applied". Book attribution now runs only for an OK reply or an ERROR with an empty message (`TpslJoinEvidence.ReplyAllowsBookAttribution`); otherwise the join is reported `unconfirmed`. When the reply was ERROR + empty, the result now carries `Warning` and `VerifiedBy = "tpsl_book"`, and the message says so.
+
 ### Vendor re-pin: MTShared 0.7.26869 → 0.7.26893
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26893** (regression sprint 33) on all

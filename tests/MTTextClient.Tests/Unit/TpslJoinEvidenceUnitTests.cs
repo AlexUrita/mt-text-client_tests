@@ -34,6 +34,19 @@ public sealed class TpslJoinEvidenceUnitTests
         merged!.Id.Should().Be(94);
     }
 
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(true, "", true)]                      // binance-server: OK + empty
+    [InlineData(true, "joined", true)]
+    [InlineData(false, "", true)]                     // bybit/okx-server: ERROR + empty, merge applied
+    [InlineData(false, null, true)]
+    [InlineData(false, "   ", true)]
+    [InlineData(false, "insufficient margin", false)] // a real answer: never "applied" from the book
+    public void Only_ok_or_an_empty_error_reply_allows_book_attribution(bool isOk, string? message, bool expected)
+    {
+        TpslJoinEvidence.ReplyAllowsBookAttribution(isOk, message).Should().Be(expected);
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     public void Unrelated_entries_do_not_block_attribution()
