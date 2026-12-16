@@ -12,6 +12,9 @@ Versions follow [SemVer](https://semver.org).
 ### Vendor re-pin: MTShared 0.7.26893 → 0.7.26899
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26899** (regression sprint 33, the first **public** build since 0.7.26262: `BuildInfo.IsPublic = true`) on all five RIDs; arm64 RIDs PE-patched with `scripts/patch_mtshared_arm64.py`. Version-only rebuild: the reflector diff is empty (0 added / removed / changed types), and a decompiled-source diff shows only the build constants, version strings and the public flag. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26899.
+### `monitor`: the `@profile` argument is honored
+
+Every `mt_monitor_*` call answered for the ACTIVE connection: the MCP layer sends `monitor <sub> @<profile>`, but `MonitorCommand` never read the token (live 2026-12-16: with okx-server active, `mt_monitor_status profile=binance-server` answered `[okx-server]`, and an unknown profile was not rejected). The token is now stripped and resolved like the other routed commands: an unknown profile fails with `No connection '<name>'`, a disconnected one with `[<name>] Not connected.`, and no profile still means the active connection. `start`/`stop` therefore act on the requested core.
 
 ### `tpsl cancel_many`: shorter poll while waiting for ids to leave the book
 
