@@ -9,6 +9,16 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Market-data subscriptions: lowercase wire symbol, allocated ids, held callbacks
+
+`mt_marketdata_*_subscribe` replied "Subscribed" but no stream ever updated (live 2026-12-16, core 0.7.26893): `mt_subscriptions_status` showed every `market:*` key `NotSubscribed` with id 0, trades and mark price stayed empty, and depth/klines only held their initial snapshot. Three client causes, all in `CoreConnection`:
+
+- **Symbol casing:** the symbol went on the wire uppercase; the CORE keys symbols lowercase (the panic-sell precedent). Same build, same 8 s: `BTCUSDT` streamed 0 trades, `btcusdt` streamed 100. `WireSymbol()` now lowercases for subscribe and unsubscribe; cache keys keep the caller's symbol.
+- **Request id 0:** new subscriptions passed requestID `0` instead of `-1` (the SDK's "allocate" default), so every subscription of a kind shared id 0 (callbacks overwrote each other, status showed `NotSubscribed`, and `Unsubscribe*` never sent because it skips id 0). `SubscribeRequestId()` passes `-1` for a new subscription.
+- **Callback lifetime:** the SDK holds callbacks as `WeakDelegate` and skips dead ones; these lambdas capture locals, so nothing kept them alive past a GC. They are now held in `_marketDataCallbacks` until unsubscribe. Ticker gets the same id/lifetime fix.
+
+Mark price is tracked separately: it still delivered nothing in the live experiment with all three fixes applied.
+
 ### `tpsl cancel_many`: shorter poll while waiting for ids to leave the book
 
 The wait slept 750 ms between TPSL book reads that already take about 1.3 s each on a remote core. The gap is now 200 ms (`TPSL_GONE_POLL_MS`), saving about 0.5 s per retry; the 6 s window and the two-read absence confirmation are unchanged.
