@@ -21,6 +21,11 @@ namespace MTTextClient.Commands;
 /// </summary>
 public sealed class TPSLCommand : ICommand
 {
+    // Gap between TPSL book reads while waiting for cancelled ids to leave the book.
+    // Each read is already a full round trip (~1.3 s on a remote core), so a long sleep
+    // between reads only adds latency.
+    private const int TPSL_GONE_POLL_MS = 200;
+
     private readonly ConnectionManager _manager;
 
     public string Name => "tpsl";
@@ -593,7 +598,7 @@ public sealed class TPSLCommand : ICommand
                 dispatchedIds.Add(id);
             }
         }
-        bool readAfter = WaitForTpslIdsGone(conn, dispatchedIds, 6_000, 750);
+        bool readAfter = WaitForTpslIdsGone(conn, dispatchedIds, 6_000, TPSL_GONE_POLL_MS);
 
         var rows = new List<object>();
         int ok = 0, fail = 0;
