@@ -361,20 +361,29 @@ public sealed class TPSLCommand : ICommand
         // message on bybit-server / okx-server while the merge DID apply. So
         // attribute the change from the book: every requested part gone and exactly
         // one new entry on the same symbol/side carrying their total qty.
-        if (changed && result != null)
+        // An ERROR that carries text is a real answer: never let a coincident book
+        // change turn it into "applied" (it falls through to "unconfirmed" below).
+        if (changed && result != null
+            && TpslJoinEvidence.ReplyAllowsBookAttribution(result.IsOk, result.msgString))
         {
             IReadOnlyList<TPSLPositionSnapshot> afterBook =
                 conn.TPSLStore?.GetAll() ?? Array.Empty<TPSLPositionSnapshot>();
             TPSLPositionSnapshot? merged = TpslJoinEvidence.FindMergedEntry(beforeBook, afterBook, ids);
             if (merged != null)
             {
+                string? warning = result.IsOk
+                    ? null
+                    : $"core replied {result.notificationCode} with an empty message; the merge was attributed from the TPSL book";
                 return CommandResult.Ok(
                     $"[{conn.Name}] TPSL join [{idList}]: applied — verified via TPSL book " +
                     $"({ids.Count} → 1 TPSL for {merged.Symbol}, new ID {merged.Id}, qty {merged.Qty:0.########}); " +
                     $"core reply: {result.notificationCode}" +
-                    (string.IsNullOrEmpty(result.msgString) ? " (empty)" : $" ({result.msgString})"),
+                    (string.IsNullOrEmpty(result.msgString) ? " (empty)" : $" ({result.msgString})") +
+                    (warning == null ? "" : $". Warning: {warning}"),
                     new
                     {
+                        VerifiedBy = "tpsl_book",
+                        Warning = warning,
                         Server = conn.Name,
                         Action = "JOIN",
                         JoinedIds = ids,

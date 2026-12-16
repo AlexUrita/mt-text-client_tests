@@ -12,6 +12,9 @@ Versions follow [SemVer](https://semver.org).
 ### `tpsl cancel_many`: shorter poll while waiting for ids to leave the book
 
 The wait slept 750 ms between TPSL book reads that already take about 1.3 s each on a remote core. The gap is now 200 ms (`TPSL_GONE_POLL_MS`), saving about 0.5 s per retry; the 6 s window and the two-read absence confirmation are unchanged.
+### `tpsl join`: an ERROR reply with text is never reported as applied
+
+The book-evidence path (added because a routed join replies ERROR + empty message on bybit/okx while the merge applies) accepted ANY non-OK reply. An ERROR carrying a real message, plus an unrelated book change that happened to match, could be reported as "applied". Book attribution now runs only for an OK reply or an ERROR with an empty message (`TpslJoinEvidence.ReplyAllowsBookAttribution`); otherwise the join is reported `unconfirmed`. When the reply was ERROR + empty, the result now carries `Warning` and `VerifiedBy = "tpsl_book"`, and the message says so.
 
 ### Vendor re-pin: MTShared 0.7.26869 → 0.7.26893
 
