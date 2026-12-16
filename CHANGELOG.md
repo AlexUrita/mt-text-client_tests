@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `monitor`: the `@profile` argument is honored
+
+Every `mt_monitor_*` call answered for the ACTIVE connection: the MCP layer sends `monitor <sub> @<profile>`, but `MonitorCommand` never read the token (live 2026-12-16: with okx-server active, `mt_monitor_status profile=binance-server` answered `[okx-server]`, and an unknown profile was not rejected). The token is now stripped and resolved like the other routed commands: an unknown profile fails with `No connection '<name>'`, a disconnected one with `[<name>] Not connected.`, and no profile still means the active connection. `start`/`stop` therefore act on the requested core.
+
 ### `tpsl cancel_many`: shorter poll while waiting for ids to leave the book
 
 The wait slept 750 ms between TPSL book reads that already take about 1.3 s each on a remote core. The gap is now 200 ms (`TPSL_GONE_POLL_MS`), saving about 0.5 s per retry; the 6 s window and the two-read absence confirmation are unchanged.
