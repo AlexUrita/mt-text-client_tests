@@ -1,6 +1,6 @@
 {
-  "version": "726893",
-  "core_build": "0.7.26893",
+  "version": "726899",
+  "core_build": "0.7.26899",
   "platforms": {
     "osx-arm64": {
       "url": "https://cdn3.moontrader.com/beta/macos-arm64/MoonTrader-macos-arm64-version_725925.tar.xz",
@@ -10,7 +10,7 @@
       "files": {
         "MTShared.dll": {
           "path": "MoonTrader.app/Contents/Resources/Data/Managed/MTShared.dll",
-          "sha256": "75abc642991fb01183bcbfd9dc0a6489f295ed96ed89e425c775458d361a1d6d"
+          "sha256": "ef30ce15ebdc254abbce81dc0df7e60f89ab33132c374c3e7940cdaec658c16e"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -26,7 +26,7 @@
       "files": {
         "MTShared.dll": {
           "path": "MoonTrader.app/Contents/Resources/Data/Managed/MTShared.dll",
-          "sha256": "6dff239b3e6a111198ca717073d99541e1826839cd977a852f5dbe9f66e675ac"
+          "sha256": "d2a5aac4ceb6c2a20ea89ac8b81f60fb629ab0c73e5411980613c9e87f612bc0"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -42,7 +42,7 @@
       "files": {
         "MTShared.dll": {
           "path": "BotClient/lib/MTShared.dll",
-          "sha256": "6dff239b3e6a111198ca717073d99541e1826839cd977a852f5dbe9f66e675ac"
+          "sha256": "d2a5aac4ceb6c2a20ea89ac8b81f60fb629ab0c73e5411980613c9e87f612bc0"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -58,7 +58,7 @@
       "files": {
         "MTShared.dll": {
           "path": "BotClient/lib/MTShared.dll",
-          "sha256": "75abc642991fb01183bcbfd9dc0a6489f295ed96ed89e425c775458d361a1d6d"
+          "sha256": "ef30ce15ebdc254abbce81dc0df7e60f89ab33132c374c3e7940cdaec658c16e"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -67,14 +67,14 @@
       }
     },
     "win-x64": {
-      "url": "https://cdn3.moontrader.com/beta/windows-x86_64/MoonTrader-windows-x86_64-version_726893.exe",
-      "sha256": "44e9ca95ca7ef25b4cd9bf4b53f858720ff4570f20643943e05dfc0958f78906",
+      "url": "https://cdn3.moontrader.com/beta/windows-x86_64/MoonTrader-windows-x86_64-version_726899.exe",
+      "sha256": "5133837017fc7b3320e5924202ea365be343896fc633ba95f8323571e4cc8cf6",
       "format": "7z-sfx",
       "machine": "x64",
       "files": {
         "MTShared.dll": {
           "path": "BotClient/lib/MTShared.dll",
-          "sha256": "6dff239b3e6a111198ca717073d99541e1826839cd977a852f5dbe9f66e675ac"
+          "sha256": "d2a5aac4ceb6c2a20ea89ac8b81f60fb629ab0c73e5411980613c9e87f612bc0"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",

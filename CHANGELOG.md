@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Vendor re-pin: MTShared 0.7.26893 → 0.7.26899
+
+`MTShared.dll` is re-pinned to MTCore **0.7.26899** (regression sprint 33, the first **public** build since 0.7.26262: `BuildInfo.IsPublic = true`) on all five RIDs; arm64 RIDs PE-patched with `scripts/patch_mtshared_arm64.py`. Version-only rebuild: the reflector diff is empty (0 added / removed / changed types), and a decompiled-source diff shows only the build constants, version strings and the public flag. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26899.
+
 ### `tpsl cancel_many`: shorter poll while waiting for ids to leave the book
 
 The wait slept 750 ms between TPSL book reads that already take about 1.3 s each on a remote core. The gap is now 200 ms (`TPSL_GONE_POLL_MS`), saving about 0.5 s per retry; the 6 s window and the two-read absence confirmation are unchanged.
