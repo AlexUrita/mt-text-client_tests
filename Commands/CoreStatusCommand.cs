@@ -408,7 +408,10 @@ public sealed class CoreStatusCommand : ICommand
 
             rows.Add(new
             {
-                Server = conn.Name + (_manager.ActiveConnectionName == conn.Name ? " *" : ""),
+                // Plain name: a " *" active marker here leaked into the JSON and broke
+                // data[Server=<name>] lookups. The active connection is its own column.
+                Server = conn.Name,
+                Active = _manager.ActiveConnectionName == conn.Name,
                 Exchange = conn.Profile.Exchange.ToString(),
                 Status = conn.IsConnected ? "ONLINE" : "OFFLINE",
                 Uptime = FormatTimeSpan(conn.Uptime),
