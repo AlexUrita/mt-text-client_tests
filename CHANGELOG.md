@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `tpsl cancel_many`: shorter poll while waiting for ids to leave the book
+
+The wait slept 750 ms between TPSL book reads that already take about 1.3 s each on a remote core. The gap is now 200 ms (`TPSL_GONE_POLL_MS`), saving about 0.5 s per retry; the 6 s window and the two-read absence confirmation are unchanged.
+
 ### Vendor re-pin: MTShared 0.7.26869 → 0.7.26893
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26893** (regression sprint 33) on all
