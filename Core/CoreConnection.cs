@@ -496,9 +496,31 @@ public sealed class CoreConnection : IDisposable
     /// </summary>
     public void PollEvents()
     {
-        try { _udpClient?.ProcessEventData(); }
-        catch { /* suppress processing errors */ }
+        try
+        {
+            _udpClient?.ProcessEventData();
+        }
+        catch (Exception ex)
+        {
+            // Keep the shared pump alive, but never lose the error (it used to be swallowed
+            // silently): count it for `status`, and report it rate-limited on stderr
+            // (stdout carries the MCP JSON-RPC stream).
+            Int64 total = Interlocked.Increment(ref _dispatchErrorCount);
+            Int64 occurrence = _dispatchErrorLog.Record(ex);
+            if (occurrence > 0)
+            {
+                Console.Error.WriteLine(
+                    $"[PUMP] [{Name}] event dispatch error (occurrence {occurrence}, {total} total): " +
+                    $"{DispatchErrorLog.Key(ex)} @ {DispatchErrorLog.TopFrame(ex)}");
+            }
+        }
     }
+
+    private Int64 _dispatchErrorCount;
+    private readonly DispatchErrorLog _dispatchErrorLog = new DispatchErrorLog();
+
+    /// <summary>Errors thrown while dispatching incoming events since this connection was created.</summary>
+    public Int64 DispatchErrorCount => Interlocked.Read(ref _dispatchErrorCount);
 
     // ── TCS-based request helper ─────────────────────────────────────
     // Replaces ManualResetEventSlim.Wait() which held ThreadPool threads hostage

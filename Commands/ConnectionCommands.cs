@@ -383,7 +383,8 @@ public sealed class StatusCommand : ICommand
                 Running = running,
                 Uptime = c.IsConnected ? FormatUptime(c.Uptime) : "-",
                 IdleSeconds = hRow != null ? (int)idleRow.TotalSeconds : -1,
-                Stale = staleRow
+                Stale = staleRow,
+                DispatchErrors = c.DispatchErrorCount
             });
         }
 
@@ -443,7 +444,8 @@ public sealed class StatusCommand : ICommand
             Exchange = conn.Profile.Exchange.ToString(),
             Algos = algoCount,
             Running = runningCount,
-            Uptime = conn.IsConnected ? FormatUptime(conn.Uptime) : "-"
+            Uptime = conn.IsConnected ? FormatUptime(conn.Uptime) : "-",
+            DispatchErrors = conn.DispatchErrorCount
         };
 
         string? status = conn.IsConnected

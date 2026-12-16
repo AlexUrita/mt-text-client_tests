@@ -9,6 +9,11 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `core dashboard`: plain `Server` name; event-dispatch errors no longer swallowed
+
+- `core dashboard` marked the active connection by appending `" *"` to `Server`, which leaked into the JSON (`"okx-server *"`) and broke `data[Server=<name>]` lookups. `Server` is now the plain name, with a new boolean `Active` column.
+- `CoreConnection.PollEvents` wrapped the SDK's event dispatch in `catch { }`, so any exception thrown by a subscription callback (or the SDK) vanished. The pump still survives it, but each error is now counted (`DispatchErrors` in `status`, list and single view) and reported on stderr as `[PUMP] [<profile>] event dispatch error …` with the throwing frame (first occurrence of each distinct error, then every 100th; `DispatchErrorLog`).
+
 ### Market-data subscriptions: lowercase wire symbol, allocated ids, held callbacks
 
 `mt_marketdata_*_subscribe` replied "Subscribed" but no stream ever updated (live 2026-12-16, core 0.7.26893): `mt_subscriptions_status` showed every `market:*` key `NotSubscribed` with id 0, trades and mark price stayed empty, and depth/klines only held their initial snapshot. Three client causes, all in `CoreConnection`:
