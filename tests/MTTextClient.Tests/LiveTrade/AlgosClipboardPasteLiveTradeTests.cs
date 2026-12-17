@@ -78,6 +78,7 @@ public sealed class AlgosClipboardPasteLiveTradeTests
         var pasteResp = await _mcp.CallTool("mt_algos_paste_from_clipboard", new
         {
             destination_profile = SourceProfile,
+            no_dry_run = true,
             confirm = true,
         });
         pasteResp.IsRpcError.Should().BeFalse();
@@ -121,6 +122,7 @@ public sealed class AlgosClipboardPasteLiveTradeTests
         var pasteResp = await _mcp.CallTool("mt_algos_paste_from_clipboard", new
         {
             destination_profile = BybitProfile,
+            no_dry_run = true,
             confirm = true,
         });
         pasteResp.IsRpcError.Should().BeFalse();
@@ -159,6 +161,7 @@ public sealed class AlgosClipboardPasteLiveTradeTests
         {
             payload,
             destination_profile = OkxProfile,
+            no_dry_run = true,
             confirm = true,
         });
         failResp.InnerSuccess.Should().BeFalse(
@@ -179,6 +182,7 @@ public sealed class AlgosClipboardPasteLiveTradeTests
             payload,
             destination_profile = OkxProfile,
             override_symbol = "BTC-USDT-SWAP",
+            no_dry_run = true,
             confirm = true,
         });
         pasteResp.IsRpcError.Should().BeFalse();

@@ -1174,9 +1174,12 @@ public sealed class McpServer
             "mt_algos_export" => $"algos export {arguments["id"]?.Value<string>() ?? ""}{profileSuffix}",
             // Clipboard / paste / import-json.
             "mt_algos_copy_to_clipboard" => $"algos copy-to-clipboard {arguments["id"]?.Value<string>() ?? ""}{profileSuffix}",
-            "mt_algos_paste_from_clipboard" => BuildPasteFromClipboardCommand(arguments, confirm),
-            "mt_algos_import_json" => BuildImportJsonCommand(arguments, confirm),
-            "mt_algos_bulk_edit" => BuildBulkEditCommand(arguments, profileSuffix, confirm),
+            // confirm is gate-required for these, so it cannot also be the dry-run switch
+            // (a call without it never gets past ConfirmGate). Same contract as
+            // mt_algos_create: commit needs no_dry_run=true AND confirm=true.
+            "mt_algos_paste_from_clipboard" => BuildPasteFromClipboardCommand(arguments, CommitFlag(arguments, confirm)),
+            "mt_algos_import_json" => BuildImportJsonCommand(arguments, CommitFlag(arguments, confirm)),
+            "mt_algos_bulk_edit" => BuildBulkEditCommand(arguments, profileSuffix, CommitFlag(arguments, confirm)),
             "mt_algos_create" => BuildAlgosCreateCommand(arguments, profileSuffix, confirm),
 
             // Settings
@@ -1996,6 +1999,23 @@ public sealed class McpServer
     }
 
     // ── Paste-from-clipboard / import-json helpers ──
+
+    /// <summary>
+    /// The --confirm flag for a tool whose dry-run switch is <c>no_dry_run</c>: passed
+    /// through only when <c>no_dry_run=true</c>, so confirm alone returns the preview.
+    /// </summary>
+    public static string CommitFlag(JObject arguments, string confirm)
+    {
+        JToken? token = arguments["no_dry_run"];
+        bool noDryRun = token != null &&
+            ((token.Type == JTokenType.Boolean && token.Value<bool>()) ||
+             (token.Type == JTokenType.String && string.Equals(token.Value<string>(), "true", StringComparison.OrdinalIgnoreCase)));
+        if (!noDryRun)
+        {
+            return "";
+        }
+        return confirm;
+    }
 
     private static string BuildPasteFromClipboardCommand(JObject arguments, string confirm)
     {

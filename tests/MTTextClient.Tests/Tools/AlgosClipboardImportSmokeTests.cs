@@ -80,6 +80,7 @@ public sealed class AlgosClipboardImportSmokeTests
         {
             payload = bumpedPayload,
             destination_profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.InnerSuccess.Should().BeFalse(
@@ -108,6 +109,7 @@ public sealed class AlgosClipboardImportSmokeTests
         {
             payload = p.ToString(Formatting.None),
             destination_profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.InnerSuccess.Should().BeFalse();
@@ -182,6 +184,7 @@ public sealed class AlgosClipboardImportSmokeTests
         {
             payload = p.ToString(Formatting.None),
             destination_profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.InnerSuccess.Should().BeFalse(

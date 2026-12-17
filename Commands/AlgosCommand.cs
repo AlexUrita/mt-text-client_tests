@@ -1419,7 +1419,7 @@ public sealed class AlgosCommand : ICommand
                 $"  Symbol:       {sourceSymbol} → {destSymbol}\n" +
                 $"  Market:       {sourceMarketName} → {destMarket}\n" +
                 $"  Warnings:     {(warnings.Count == 0 ? "(none)" : string.Join("; ", warnings))}\n" +
-                $"\nAdd --confirm to execute.",
+                $"\nAdd --confirm to execute (MCP: no_dry_run=true + confirm=true).",
                 new
                 {
                     DryRun = true,
@@ -1652,7 +1652,7 @@ public sealed class AlgosCommand : ICommand
             return CommandResult.Ok(
                 $"BULK-EDIT PREVIEW (DRY RUN) — {plan.Count} algorithm(s) matched; " +
                 $"{wouldMutate} would mutate, {schemaIssues} schema-mismatch.\n" +
-                $"Add --confirm to apply.",
+                $"Add --confirm to apply (MCP: no_dry_run=true + confirm=true).",
                 new
                 {
                     Server = conn.Name,
