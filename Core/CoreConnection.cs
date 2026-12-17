@@ -467,6 +467,10 @@ public sealed class CoreConnection : IDisposable
                 }
             }
             _klineSubscriptionIds.Clear();
+            // The subscriptions are gone — release their strong callback refs too (only the
+            // ticker entry used to be removed, so trade/depth/mark/kline closures leaked
+            // across every disconnect / liveness reconnect).
+            _marketDataCallbacks.Clear();
             // Cleanup new P2+ subscriptions
             UnsubscribeTriggers();
             UnsubscribeLiveMarkets(MarketType.FUTURES, "", "");
@@ -2078,6 +2082,12 @@ public sealed class CoreConnection : IDisposable
         }
     }
 
+    /// <summary>Ticker cache key prefix: "{exchange}:{marketType}:" — the symbol is appended.</summary>
+    public static string TickerKeyPrefix(ExchangeType exchange, MarketType marketType)
+    {
+        return $"{exchange}:{marketType}:";
+    }
+
     public void SubscribeTicker(ExchangeType exchange, MarketType marketType)
     {
         if (_udpClient == null)
@@ -2085,14 +2095,15 @@ public sealed class CoreConnection : IDisposable
             return;
         }
 
+        // Built once per subscription, not per symbol per update (hundreds a second).
+        string keyPrefix = TickerKeyPrefix(exchange, marketType);
         Action<NetworkMessageType, NetworkData> callback = (NetworkMessageType msgType, NetworkData data) =>
         {
             if (data is TickerListData tickerList && tickerList.tickers != null)
             {
                 foreach (KeyValuePair<string, TickerUpdateData> kvp in tickerList.tickers)
                 {
-                    string key = $"{exchange}:{marketType}:{kvp.Key}";
-                    MarketDataStore.UpdateTicker(key, kvp.Value);
+                    MarketDataStore.UpdateTicker(keyPrefix + kvp.Key, kvp.Value);
                 }
             }
         };
@@ -3621,6 +3632,11 @@ public sealed class CoreConnection : IDisposable
         GraphToolStore.Clear();
         NotificationStore.Clear();
         AlertStore.Clear();
+        // Market data was the one store never cleared on disconnect; a reconnect then served
+        // the previous session's trades / depth / tickers. Its callbacks go with it (also
+        // covers a disconnect where Unsubscribe() returned early with no UDP client).
+        MarketDataStore.ClearAll();
+        _marketDataCallbacks.Clear();
 
         // Unhook event delegates to break reference chains for GC
         OnConnected = null;
