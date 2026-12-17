@@ -1594,6 +1594,18 @@ public sealed class OrdersCommand : ICommand
     }
 
 
+    /// <summary>Only Bybit has split buy/sell leverage on the core.</summary>
+    public static bool SupportsBuySellLeverage(ExchangeType exchange)
+    {
+        return exchange == ExchangeType.BYBIT;
+    }
+
+    public static string BuySellNotSupportedMessage(string profileName, ExchangeType exchange)
+    {
+        return $"[{profileName}] Split buy/sell leverage is Bybit-only; {exchange} does not support it " +
+            "(the core does not answer the request). Use mt_orders_set_leverage to set one leverage.";
+    }
+
     private CommandResult SetLeverageBuySell(string[] args, string? targetProfile, bool confirm)
     {
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
@@ -1612,6 +1624,14 @@ public sealed class OrdersCommand : ICommand
             return CommandResult.Fail("Add --confirm to proceed with leverage change.");
         }
 
+        // Split buy/sell leverage is a Bybit request: the native client sends it only from its
+        // Bybit leverage tool, and on BINANCE / OKX the core receives it but never answers
+        // (live 2026-12-17: 10 s timeout, nothing changed). Refuse up front instead of waiting.
+        if (!SupportsBuySellLeverage(conn.Profile.Exchange))
+        {
+            return CommandResult.Fail(BuySellNotSupportedMessage(conn.Name, conn.Profile.Exchange));
+        }
+
         string asset = args[0].ToUpperInvariant();
         if (!short.TryParse(args[1], out short buyLev) || !short.TryParse(args[2], out short sellLev))
         {
@@ -1627,10 +1647,42 @@ public sealed class OrdersCommand : ICommand
         NotificationMessageData? result = conn.ModifyLeverageBuySell(marketType, asset, buyLev, sellLev);
         if (result == null)
         {
-            return CommandResult.Fail("Request timed out or connection lost.");
+            return CommandResult.Fail($"[{conn.Name}] Set buy/sell leverage {asset}: request timed out or connection lost.");
         }
 
-        return CommandResult.Ok($"Leverage set for {asset}: buy={buyLev}x sell={sellLev}x — {result.msgString}");
+        return BuySellLeverageResult(conn.Name, conn.Profile.Exchange, asset, buyLev, sellLev, result.IsOk, result.msgString);
+    }
+
+    /// <summary>
+    /// Turn the core's reply into the command result. The reply's success flag decides — the
+    /// old code reported "Leverage set" for every reply, including core errors such as
+    /// "cannot set leverage [50000] gt maxLeverage [15000] by risk limit" and
+    /// "params error: symbol invalid" (live, bybit-server 2026-12-17). Bybit's
+    /// "leverage not modified" (already at those values) is a no-op success.
+    /// </summary>
+    public static CommandResult BuySellLeverageResult(
+        string profileName, ExchangeType exchange, string asset, short buyLeverage, short sellLeverage,
+        bool isOk, string? coreMessage)
+    {
+        bool alreadySet = !isOk && IsAlreadyAtLeverage(exchange, coreMessage);
+        if (!isOk && !alreadySet)
+        {
+            return CommandResult.Fail(
+                $"[{profileName}] Set buy/sell leverage FAILED for {asset} (buy={buyLeverage}x sell={sellLeverage}x) — {coreMessage}");
+        }
+
+        string suffix = alreadySet ? $" (already buy={buyLeverage}x sell={sellLeverage}x, exchange reported no change)" : string.Empty;
+        return CommandResult.Ok(
+            $"[{profileName}] {asset} leverage set to buy={buyLeverage}x sell={sellLeverage}x ✓{suffix}",
+            new
+            {
+                Server = profileName,
+                Symbol = asset,
+                BuyLeverage = buyLeverage,
+                SellLeverage = sellLeverage,
+                Action = "SET_LEVERAGE_BUYSELL",
+                AlreadySet = alreadySet,
+            });
     }
 
     private CommandResult GetMultiAssetMode(string[] args, string? targetProfile)
