@@ -335,15 +335,18 @@ public static class ToolRegistry
             Prop("profile", "string", "Source server profile"));
         yield return Tool("mt_algos_paste_from_clipboard",
             "Read the clipboard JSON, run cross-exchange pre-flight, and paste the algorithm onto the " +
-            "destination profile.  Without confirm=true, returns a DRY RUN preview listing every detected edge " +
-            "case (symbol mismatch, market change, duplicate, blacklist conflict).  override_symbol / override_market " +
+            "destination profile.  DRY-RUN by default: returns a preview listing every detected edge " +
+            "case (symbol mismatch, market change, duplicate, blacklist conflict); commit requires no_dry_run=true " +
+            "AND confirm=true.  override_symbol / override_market " +
             "let the caller force the paste past a known mismatch.  Schema-version-mismatched payloads are " +
             "REJECTED before any wire call.",
             Prop("destination_profile", "string", "Destination server profile", required: true),
             Prop("override_symbol", "string", "Override the source symbol (use the suggested_symbol from a prior dry-run)"),
             Prop("override_market", "string", "Override the source market type: SPOT, MARGIN, FUTURES, DELIVERY"),
-            Prop("force", "boolean", "Skip dry-run preview and accept market mismatch / duplicate warnings"),
-            Prop("confirm", "boolean", "Must be true to actually apply", required: true));
+            Prop("force", "boolean", "Accept market mismatch / duplicate warnings on commit"),
+            Prop("no_dry_run", "boolean", "When true, commit; when false/omitted, return a dry-run preview"),
+            Prop("confirm", "boolean", "Must be true to commit (no_dry_run + confirm); dry-run runs without commit",
+                required: true));
         yield return Tool("mt_algos_create",
             "Create a new algorithm on a target profile by cloning a source algorithm's argsJson and applying " +
             "user overrides on top.  Creation is clone-from-source: " +
@@ -386,25 +389,29 @@ public static class ToolRegistry
             "Filter selects which algos (by ids, group_id, or all). Mutation is one of: " +
             "whitelist_add (array of symbols to append to each algo's whiteList parameter), " +
             "whitelist_remove (array of symbols to drop), or set (an object of {paramKey: newValue} pairs). " +
-            "Without confirm=true the response is a DRY RUN preview showing per-algo current → proposed diffs " +
+            "DRY-RUN by default: the response is a preview showing per-algo current → proposed diffs " +
             "and any warnings (schema_mismatch, blacklist_conflict, no_change). " +
-            "With confirm=true each affected algo is SAVE-dispatched individually; failures DO NOT abort the " +
+            "With no_dry_run=true AND confirm=true each affected algo is SAVE-dispatched individually; failures DO NOT abort the " +
             "batch — every row's success/error is surfaced in partial_result.",
             Prop("filter_json", "string", "JSON: {\"ids\":[...]} | {\"group_id\":N} | {\"all\":true}", required: true),
             Prop("mutation_json", "string", "JSON: {\"whitelist_add\":[...]} | {\"whitelist_remove\":[...]} | {\"set\":{key:value}}", required: true),
-            Prop("confirm", "boolean", "Must be true to actually apply (false/omitted → dry-run preview)", required: true),
+            Prop("no_dry_run", "boolean", "When true, apply; when false/omitted, return a dry-run preview"),
+            Prop("confirm", "boolean", "Must be true to apply (no_dry_run + confirm); dry-run runs without applying", required: true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_algos_import_json",
             "Direct inline JSON paste (automation-friendly form; avoids the clipboard-file hop). " +
             "Same edge-case pre-flight as mt_algos_paste_from_clipboard. The 'path' argument: when path is provided, " +
-            "the payload is read from that file instead of taken from the 'payload' arg.",
+            "the payload is read from that file instead of taken from the 'payload' arg. " +
+            "DRY-RUN by default; commit requires no_dry_run=true AND confirm=true.",
             Prop("payload", "string", "JSON payload matching schema_version=v1 (omit when path is provided)"),
             Prop("path", "string", "Path to a JSON file containing the payload. Overrides payload."),
             Prop("destination_profile", "string", "Destination server profile", required: true),
             Prop("override_symbol", "string", "Override the embedded symbol"),
             Prop("override_market", "string", "Override the embedded market type"),
-            Prop("force", "boolean", "Accept market mismatch / duplicate without preview"),
-            Prop("confirm", "boolean", "Must be true to actually apply", required: true));
+            Prop("force", "boolean", "Accept market mismatch / duplicate warnings on commit"),
+            Prop("no_dry_run", "boolean", "When true, commit; when false/omitted, return a dry-run preview"),
+            Prop("confirm", "boolean", "Must be true to commit (no_dry_run + confirm); dry-run runs without commit",
+                required: true));
 
         // ── Settings ──
         yield return Tool("mt_settings_get", "Get profile settings (all or specific key)",

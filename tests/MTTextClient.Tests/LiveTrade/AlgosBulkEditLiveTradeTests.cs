@@ -41,13 +41,13 @@ public sealed class AlgosBulkEditLiveTradeTests
 
         long sampleId = listResp.ParsedBody.Value.GetProperty("data")[0].GetProperty("id").GetInt64();
 
-        // 1) DRY RUN preview (NOT really dry-run via schema since confirm is required —
-        //    we just verify the bulk-edit responds normally to confirm=true and surfaces
-        //    matched count).  Conceptual dry-run = inspecting partial_result.
+        // 1) Apply: commit needs no_dry_run=true AND confirm=true (confirm alone
+        //    returns the dry-run preview, since confirm is gate-required).
         var addResp = await _mcp.CallTool("mt_algos_bulk_edit", new
         {
             filter_json = "{\"all\":true}",
             mutation_json = $"{{\"whitelist_add\":[\"{Marker}\"]}}",
+            no_dry_run = true,
             confirm = true,
             profile = Profile,
         });
@@ -73,6 +73,7 @@ public sealed class AlgosBulkEditLiveTradeTests
         {
             filter_json = "{\"all\":true}",
             mutation_json = $"{{\"whitelist_remove\":[\"{Marker}\"]}}",
+            no_dry_run = true,
             confirm = true,
             profile = Profile,
         });

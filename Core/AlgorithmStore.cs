@@ -256,14 +256,20 @@ public sealed class AlgorithmStore
         return null;
     }
 
-    /// <summary>Search algorithms by name (case-insensitive).</summary>
+    /// <summary>
+    /// Search algorithms (case-insensitive substring) by display label, core type name,
+    /// signature or symbol. Since the 0.11 shape <c>name</c> holds the core type
+    /// ("Shot") and the user's label lives in <c>description</c>, so the label must be
+    /// searched too — otherwise batch ops can only target a whole type.
+    /// </summary>
     public IReadOnlyList<AlgorithmData> Search(string query)
     {
         string? q = query.ToLowerInvariant();
         var list = new List<AlgorithmData>();
         foreach (AlgorithmData a in _algorithms.Values)
         {
-            if ((a.name?.ToLowerInvariant().Contains(q) ?? false) ||
+            if ((a.description?.ToLowerInvariant().Contains(q) ?? false) ||
+                (a.name?.ToLowerInvariant().Contains(q) ?? false) ||
                 (a.signature?.ToLowerInvariant().Contains(q) ?? false) ||
                 (a.symbol?.ToLowerInvariant().Contains(q) ?? false))
             {

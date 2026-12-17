@@ -59,6 +59,7 @@ public sealed class AlgosBulkEditSmokeTests
             filter_json = "{\"all\":true}",
             mutation_json = "{\"whitelist_add\":[\"___bulkedit_smoke_dryrun_test___\"]}",
             profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.IsRpcError.Should().BeFalse();
@@ -73,6 +74,7 @@ public sealed class AlgosBulkEditSmokeTests
             filter_json = "{\"all\":true}",
             mutation_json = "{\"whitelist_remove\":[\"___bulkedit_smoke_dryrun_test___\"]}",
             profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         cleanup.InnerSuccess.Should().BeTrue(because: "cleanup remove must succeed: " + cleanup.InnerMessage);
@@ -90,6 +92,7 @@ public sealed class AlgosBulkEditSmokeTests
             filter_json = "{\"all\":true}",
             mutation_json = "{\"set\":{\"__definitely_not_a_real_arg__\":\"42\"}}",
             profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.IsRpcError.Should().BeFalse();
@@ -121,6 +124,7 @@ public sealed class AlgosBulkEditSmokeTests
             filter_json = "{\"ids\":[\"-999999\"]}",
             mutation_json = "{\"whitelist_add\":[\"DOESNTMATTER\"]}",
             profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.IsRpcError.Should().BeFalse();
@@ -140,6 +144,7 @@ public sealed class AlgosBulkEditSmokeTests
             filter_json = "{\"all\":true}",
             mutation_json = "{\"unknown_verb\":[\"X\"]}",
             profile = Profile,
+            no_dry_run = true,
             confirm = true,
         });
         resp.InnerSuccess.Should().BeFalse();
