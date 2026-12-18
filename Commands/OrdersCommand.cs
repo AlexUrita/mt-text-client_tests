@@ -986,11 +986,14 @@ public sealed class OrdersCommand : ICommand
                 detail: detail);
         }
 
-        // Best-effort coid recovery: poll up to ~1s for the new order to appear
-        // in AccountStore. If unavailable (race / paper-only / market-fill),
-        // we still return success without a coid rather than failing.
+        // Best-effort coid recovery: poll for the new order to appear in
+        // AccountStore. If unavailable (race / paper-only), we still return
+        // success without a coid rather than failing. A MARKET order fills at
+        // once and never rests in the active book (its TP/SL legs are on the
+        // opposite side), so polling could only ever time out — ~9 s per
+        // market place on the remote cores. Skip it for MARKET orders.
         string? newCoid = null;
-        if (notification.IsOk)
+        if (notification.IsOk && orderType != OrderType.MARKET)
         {
             for (int attempt = 0; attempt < 10 && newCoid == null; attempt++)
             {
@@ -1072,8 +1075,12 @@ public sealed class OrdersCommand : ICommand
                 $"[{conn.Name}] Move order {clientOrderId} to {newPrice}");
         }
 
-        // Best-effort post-move id recovery. On Binance the id is preserved
-        // (newCoid == clientOrderId); on Bybit it changes.
+        // Best-effort post-move id recovery. The id may be kept and repriced
+        // (okx) or the order cancel-and-replaced under a new id (binance, bybit).
+        // Live 2026-12-18: the core rounds the price to the tick size, and bybit
+        // also re-sizes the quantity to keep the notional (10 @ 0.6473 → 10.6 @
+        // 0.6092), so exact price / quantity matches never held and every move
+        // polled all 10 attempts (~11-14 s) and returned the stale id.
         string newCoid = clientOrderId;
         if (notification.IsOk)
         {
@@ -1082,18 +1089,22 @@ public sealed class OrdersCommand : ICommand
             {
                 conn.ForceRefreshOrders(timeoutMs: 500);
                 var post = conn.AccountStore.GetOrders(activeOnly: true) ?? Array.Empty<OrderSnapshot>();
-                // Same id, repriced -> Binance-style; trust it.
+                // Same id, repriced: the price left its pre-move value (or hit the target).
                 var same = post.FirstOrDefault(o => o.ClientOrderId == clientOrderId);
-                if (same is not null && same.Price == targetPrice) { newCoid = clientOrderId; break; }
-                // Brand-new id, same symbol/side/qty, repriced -> Bybit-style.
-                var replaced = post.FirstOrDefault(o =>
+                if (same is not null
+                    && (same.Price == targetPrice || (order is not null && same.Price != order.Price)))
+                {
+                    newCoid = clientOrderId;
+                    break;
+                }
+                // Replaced: the old id left the book and a new id appeared on the same
+                // symbol and side (price and quantity not compared, see above).
+                var replaced = same is not null ? null : post.FirstOrDefault(o =>
                     o.ClientOrderId is not null
                     && !preIds.Contains(o.ClientOrderId)
                     && order is not null
                     && string.Equals(o.Symbol, order.Symbol, StringComparison.OrdinalIgnoreCase)
-                    && o.Side == order.Side
-                    && o.Quantity == order.Quantity
-                    && o.Price == targetPrice);
+                    && o.Side == order.Side);
                 if (replaced is not null) { newCoid = replaced.ClientOrderId!; break; }
                 System.Threading.Thread.Sleep(100);
             }
