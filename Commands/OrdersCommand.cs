@@ -1643,16 +1643,10 @@ public sealed class OrdersCommand : ICommand
             return CommandResult.Fail(BuySellNotSupportedMessage(conn.Name, conn.Profile.Exchange));
         }
 
-        string asset = args[0].ToUpperInvariant();
-        if (!short.TryParse(args[1], out short buyLev) || !short.TryParse(args[2], out short sellLev))
+        if (!TryParseBuySellArgs(args, out string asset, out short buyLev, out short sellLev,
+                out MarketType marketType, out string? parseError))
         {
-            return CommandResult.Fail("Leverage values must be integers.");
-        }
-
-        MarketType marketType = MarketType.FUTURES;
-        if (args.Length > 3)
-        {
-            Enum.TryParse(args[3], true, out marketType);
+            return CommandResult.Fail(parseError!);
         }
 
         NotificationMessageData? result = conn.ModifyLeverageBuySell(marketType, asset, buyLev, sellLev);
@@ -1662,6 +1656,57 @@ public sealed class OrdersCommand : ICommand
         }
 
         return BuySellLeverageResult(conn.Name, conn.Profile.Exchange, asset, buyLev, sellLev, result.IsOk, result.msgString);
+    }
+
+    /// <summary>
+    /// Parse <c>asset buy sell [market]</c>. Coverage v26 security review: a space in the
+    /// asset shifted every later argument (asset "BTCUSDT 50" made 50 the buy leverage and
+    /// pushed the sell leverage into the market slot), 0 / negative leverage was sent to the
+    /// core, and a misspelt market silently became (MarketType)0 because the
+    /// Enum.TryParse result was ignored. Refuse all three up front.
+    /// </summary>
+    public static bool TryParseBuySellArgs(string[] args, out string asset, out short buyLeverage,
+        out short sellLeverage, out MarketType marketType, out string? error)
+    {
+        asset = string.Empty;
+        buyLeverage = 0;
+        sellLeverage = 0;
+        marketType = MarketType.FUTURES;
+        error = null;
+
+        if (args.Length < 3 || args.Length > 4)
+        {
+            error = "Usage: orders set-leverage-buysell <asset> <buy_leverage> <sell_leverage> [market] --confirm " +
+                    $"(got {args.Length} argument(s); the asset must be one word).";
+            return false;
+        }
+
+        asset = args[0].ToUpperInvariant();
+        System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (!short.TryParse(args[1], System.Globalization.NumberStyles.Integer, inv, out buyLeverage)
+            || !short.TryParse(args[2], System.Globalization.NumberStyles.Integer, inv, out sellLeverage))
+        {
+            error = "Leverage values must be integers.";
+            return false;
+        }
+        if (buyLeverage < 1 || sellLeverage < 1)
+        {
+            error = $"Leverage must be at least 1 (got buy {buyLeverage}, sell {sellLeverage}).";
+            return false;
+        }
+
+        if (args.Length == 4)
+        {
+            if (!Enum.TryParse(args[3], true, out MarketType parsed)
+                || !Enum.IsDefined(typeof(MarketType), parsed)
+                || int.TryParse(args[3], out _))
+            {
+                error = $"Unknown market '{args[3]}' (use FUTURES or SPOT).";
+                return false;
+            }
+            marketType = parsed;
+        }
+        return true;
     }
 
     /// <summary>
