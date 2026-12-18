@@ -946,12 +946,36 @@ public sealed class McpServer
         return true;
     }
 
+    /// <summary>
+    /// Positional arguments that the REPL mapping interpolates space-separated, so one
+    /// containing whitespace shifts every later argument (asset "BTCUSDT 50" became the
+    /// buy leverage). Each must be a single word.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> SINGLE_WORD_ARGUMENTS = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["mt_orders_set_leverage_buysell"] = new[] { "asset", "buy_leverage", "sell_leverage", "market" },
+    };
+
     private static string? ValidateArguments(string toolName, Newtonsoft.Json.Linq.JObject arguments)
     {
         if (toolName == "mt_algos_create")
         {
             string? createError = ValidateAlgosCreateArguments(arguments);
             if (createError != null) return createError;
+        }
+
+        if (SINGLE_WORD_ARGUMENTS.TryGetValue(toolName, out string[]? singleWord))
+        {
+            foreach (string name in singleWord)
+            {
+                string? val = arguments[name]?.Type == Newtonsoft.Json.Linq.JTokenType.String
+                    ? arguments[name]!.Value<string>()
+                    : null;
+                if (val != null && val.Trim().Any(char.IsWhiteSpace))
+                {
+                    return $"Argument '{name}' contains whitespace; rejected (it would shift the following positional arguments).";
+                }
+            }
         }
 
         // Every string anywhere in the arguments is interpolated into the REPL
