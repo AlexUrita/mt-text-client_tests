@@ -262,23 +262,33 @@ public static class ToolRegistry
 
         // Batch algo operations — start/stop/config across multiple servers
         yield return Tool("mt_algos_batch_start",
-            "Start an algorithm (matched by name/signature/symbol pattern) across multiple servers in parallel. " +
-            "Searches each server for algos matching the pattern and starts all matches. " +
-            "Use mt_algos_batch_stop to reverse. SAFETY: requires either explicit profiles or all_servers=true.",
-            Prop("algo",        "string",  "Algo name or pattern to match (name/signature/symbol substring)", required: true),
+            "Start an algorithm (matched by name/signature/symbol/label pattern) across multiple servers in parallel. " +
+            "Searches each server for algos matching the pattern and starts all matches (requires confirm=true). " +
+            "Use mt_algos_batch_stop to reverse. SAFETY: requires profiles, profile, or all_servers=true.",
+            Prop("algo",        "string",  "Algo name or pattern to match (name/signature/symbol/label substring; no spaces)", required: true),
             Prop("profiles",    "array",   "List of profile names to target (string or array)"),
-            Prop("all_servers", "boolean", "Must be true to target ALL connected servers when profiles is omitted"));
+            Prop("profile",     "string",  "Single target profile (used when profiles is omitted)"),
+            Prop("all_servers", "boolean", "Must be true to target ALL connected servers when no profile is given"),
+            Prop("confirm",     "boolean", "Must be true to actually start the matching algos", required: true));
         yield return Tool("mt_algos_batch_stop",
-            "Stop an algorithm (matched by name/signature/symbol pattern) across multiple servers in parallel.",
-            Prop("algo",     "string", "Algo name or pattern to match", required: true),
-            Prop("profiles", "array",  "List of profile names (optional — omit for ALL connected servers)"));
+            "Stop an algorithm (matched by name/signature/symbol/label pattern) across multiple servers in parallel " +
+            "(requires confirm=true). SAFETY: requires profiles, profile, or all_servers=true.",
+            Prop("algo",        "string",  "Algo name or pattern to match (no spaces)", required: true),
+            Prop("profiles",    "array",   "List of profile names to target (string or array)"),
+            Prop("profile",     "string",  "Single target profile (used when profiles is omitted)"),
+            Prop("all_servers", "boolean", "Must be true to target ALL connected servers when no profile is given"),
+            Prop("confirm",     "boolean", "Must be true to actually stop the matching algos", required: true));
         yield return Tool("mt_algos_batch_config",
-            "Set a config parameter on matching algorithms across multiple servers. " +
-            "Changes are LOCAL — call algos save <id> @<profile> to persist to each Core.",
-            Prop("algo",     "string", "Algo name or pattern to match", required: true),
-            Prop("key",      "string", "Config parameter key",                  required: true),
-            Prop("value",    "string", "New value for the config parameter",     required: true),
-            Prop("profiles", "array",  "List of profile names (optional — omit for ALL connected servers)"));
+            "Set a config parameter on matching algorithms across multiple servers (requires confirm=true). " +
+            "Changes are LOCAL — call algos save <id> @<profile> to persist to each Core. " +
+            "SAFETY: requires profiles, profile, or all_servers=true.",
+            Prop("algo",        "string",  "Algo name or pattern to match (no spaces)", required: true),
+            Prop("key",         "string",  "Config parameter key (no spaces)",       required: true),
+            Prop("value",       "string",  "New value (no spaces unless a JSON object/array)", required: true),
+            Prop("profiles",    "array",   "List of profile names to target (string or array)"),
+            Prop("profile",     "string",  "Single target profile (used when profiles is omitted)"),
+            Prop("all_servers", "boolean", "Must be true to target ALL connected servers when no profile is given"),
+            Prop("confirm",     "boolean", "Must be true to actually change the matching algos", required: true));
         yield return Tool("mt_algos_save", "Save algorithm config changes",
             Prop("id", "string", "Algorithm ID", required: true),
             Prop("profile", "string", "Target server profile"));

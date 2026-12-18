@@ -77,12 +77,13 @@ public sealed class ConfirmationTierTests
         }
 
         tools.Count.Should().Be(279);
-        registryGated.Count.Should().Be(54,
-            because: "54 tools list confirm in inputSchema.required and are enforced by ConfirmGate");
+        registryGated.Count.Should().Be(57,
+            because: "57 tools list confirm in inputSchema.required and are enforced by ConfirmGate " +
+                     "(the 3 batch algo tools joined in 2026-12)");
         commandLevel.Count.Should().Be(19,
             because: "19 tools expose confirm as an optional property checked by their command");
-        noConfirm.Count.Should().Be(206,
-            because: "the rest have no confirm property at all (193 command surface + 13 read-only diagnostics)");
+        noConfirm.Count.Should().Be(203,
+            because: "the rest have no confirm property at all (190 command surface + 13 read-only diagnostics)");
         (registryGated.Count + commandLevel.Count + noConfirm.Count).Should().Be(tools.Count);
 
         commandLevel.OrderBy(n => n, StringComparer.Ordinal)
@@ -106,9 +107,9 @@ public sealed class ConfirmationTierTests
     {
         string changelog = File.ReadAllText(Path.Combine(RepoPaths.Root, "CHANGELOG.md"));
 
-        changelog.Should().Contain("54 registry-gated");
-        changelog.Should().Contain("18 command-level");
-        changelog.Should().Contain("193 without a confirm property");
+        changelog.Should().Contain("57 registry-gated");
+        changelog.Should().Contain("19 command-level");
+        changelog.Should().Contain("203 without a");
         changelog.Should().NotContain(
             "The confirmation gate covers 54 of 265 tools. Ungated state-changing tools",
             because: "the old two-tier wording hid the 18 command-level tools behind 'ungated'");
