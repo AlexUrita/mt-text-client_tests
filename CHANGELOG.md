@@ -9,6 +9,23 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `algos start` / `stop` and `orders cancel` verify the outcome
+
+The core acknowledges these on receipt, not on outcome (live, 2026-12-18):
+
+- **`algos start`** reported "START ✓" for a Depth Shots group whose filters match
+  no pair; the core raised `TradeListEmpty`, never created it, and a later stop
+  answered "Unknown algorithm ID". START now reads the running state back (≤ 3 s)
+  and fails with `not_running` (naming `TradeListEmpty` when it arrived).
+- **`algos stop`** returned while the store still showed the algo running for up
+  to ~1.5 s, so an immediate `algos config-set` was refused; STOP now waits for
+  the stopped state (≤ 3 s).
+- **`orders cancel`**: the bybit core answers OK to a cancel of an already
+  cancelled order (binance / okx answer "[CANCELED] status"), so a stale id —
+  e.g. the old id after a move replaced the order — printed "CANCELLED ✓" while
+  the live replacement stayed open. When a fresh book read did not contain the
+  id, the result is now `not_active` ("nothing to cancel").
+
 ### Batch algo tools: confirm, explicit targets, no target injection
 
 `mt_algos_batch_start` / `_stop` / `_config` (coverage v26 security review):

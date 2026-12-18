@@ -431,6 +431,78 @@ public sealed class AlgosCommand : ICommand
     // "accepted (async)" instead of a long hang. See the STOP_ALL branch below.
     private const int STOP_ALL_ACK_TIMEOUT_MS = 5_000;
 
+    private const int ALGO_STATE_READBACK_MS = 3_000;
+    private const int ALGO_STATE_POLL_MS = 100;
+    private const string TRADE_LIST_EMPTY = "TradeListEmpty";
+
+    /// <summary>Outcome of reading an algorithm's running state back after START/STOP.</summary>
+    public enum AlgoStateReadBack
+    {
+        Reached,
+        StillStarting,
+        NotReached,
+    }
+
+    /// <summary>
+    /// Classify one observation of the store row. START is reached when the row runs;
+    /// a row still processing counts as starting (not a failure). STOP is reached when
+    /// the row neither runs nor processes. A row that vanished counts as stopped and,
+    /// for START, as not started.
+    /// </summary>
+    public static AlgoStateReadBack ClassifyAlgoState(bool wantRunning, bool found, bool isRunning, bool isProcessing)
+    {
+        if (wantRunning)
+        {
+            if (found && isRunning)
+            {
+                return AlgoStateReadBack.Reached;
+            }
+            return found && isProcessing ? AlgoStateReadBack.StillStarting : AlgoStateReadBack.NotReached;
+        }
+        return !found || (!isRunning && !isProcessing) ? AlgoStateReadBack.Reached : AlgoStateReadBack.NotReached;
+    }
+
+    /// <summary>The failure text for a START the core acknowledged but never ran.</summary>
+    public static string StartNotRunningMessage(string server, long id, string? name, bool tradeListEmpty, int waitedMs)
+    {
+        string cause = tradeListEmpty
+            ? " The core reported TradeListEmpty: the algorithm's filters match no tradable pair " +
+              "(check the whitelist spelling for this exchange, quoteAssets and the other pair filters)."
+            : " Check its symbol / pair filters and the notifications (`notifications list`).";
+        return $"[{server}] Algorithm {id} ({name}): START acknowledged but the algorithm is not running " +
+               $"after {waitedMs / 1000.0:0.#} s — the core did not create it.{cause}";
+    }
+
+    private static AlgoStateReadBack WaitForAlgoState(CoreConnection conn, long id, bool wantRunning, int timeoutMs)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        AlgoStateReadBack state;
+        while (true)
+        {
+            AlgorithmData? row = conn.AlgoStore.FindById(id);
+            state = ClassifyAlgoState(wantRunning, row != null, row?.isRunning ?? false, row?.isProcessing ?? false);
+            if (state == AlgoStateReadBack.Reached || DateTime.UtcNow >= deadline)
+            {
+                break;
+            }
+            System.Threading.Thread.Sleep(ALGO_STATE_POLL_MS);
+        }
+        return state;
+    }
+
+    private static bool SawNotificationSince(CoreConnection conn, string notificationType, DateTime sinceUtc)
+    {
+        foreach (NotificationEntry entry in conn.NotificationStore.GetRecent(50))
+        {
+            if (entry.ReceivedAtUtc >= sinceUtc
+                && string.Equals(entry.NotificationType, notificationType, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private CommandResult AlgoAction(string[] args, AlgoActionType actionType, string? targetProfile)
     {
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
@@ -487,6 +559,7 @@ public sealed class AlgosCommand : ICommand
                 ? AlgoPrerequisite.Describe(algo)
                 : null;
 
+            DateTime sentAtUtc = DateTime.UtcNow;
             NotificationMessageData? notification = conn.SendAlgorithmRequest(algo, actionType);
 
             if (notification == null)
@@ -495,6 +568,35 @@ public sealed class AlgosCommand : ICommand
                     $"[{conn.Name}] Algorithm {id}: {actionType}",
                     new { Server = conn.Name, id, Action = actionType.ToString(), prerequisites },
                     prerequisites is { Ready: false } ? prerequisites.Detail + "." : null);
+            }
+
+            // The core acks START/STOP on receipt, not on outcome (live 2026-12-18): a
+            // Depth Shots group whose filters match no pair gets "START ✓", raises a
+            // TradeListEmpty notification, is never created, and a later stop answers
+            // "Unknown algorithm ID". And after "STOP ✓" the store showed the algo running
+            // for up to ~1.5 s, so an immediate config_set was refused. Read the
+            // subscription-backed state back before reporting the outcome.
+            if (notification.IsOk)
+            {
+                bool wantRunning = actionType == AlgoActionType.START;
+                AlgoStateReadBack readBack = WaitForAlgoState(conn, id, wantRunning, ALGO_STATE_READBACK_MS);
+                if (wantRunning && readBack == AlgoStateReadBack.NotReached)
+                {
+                    bool tradeListEmpty = SawNotificationSince(conn, TRADE_LIST_EMPTY, sentAtUtc);
+                    return CommandResult.Fail(
+                        StartNotRunningMessage(conn.Name, id, algo.name, tradeListEmpty, ALGO_STATE_READBACK_MS),
+                        "not_running",
+                        new { Server = conn.Name, id, algo.name, Action = actionType.ToString(),
+                              Acknowledged = true, Running = false, TradeListEmpty = tradeListEmpty, prerequisites });
+                }
+                if (!wantRunning && readBack == AlgoStateReadBack.NotReached)
+                {
+                    return CommandResult.Ok(
+                        $"[{conn.Name}] Algorithm {id} ({algo.name}): STOP ✓ — acknowledged, but the algorithm " +
+                        $"still shows running after {ALGO_STATE_READBACK_MS / 1000.0:0.#} s; re-check with `algos get {id}`.",
+                        new { Server = conn.Name, id, algo.name, Action = actionType.ToString(),
+                              notification.msgString, Running = true });
+                }
             }
 
             return notification.IsOk

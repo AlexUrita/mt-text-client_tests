@@ -202,6 +202,26 @@ public sealed class OrdersCommand : ICommand
         return CommandResult.Ok($"[{conn.Name}] {positions.Count} open position(s).", data);
     }
 
+    /// <summary>
+    /// Live 2026-12-18: the bybit core answers OK to a cancel of an order that is already
+    /// cancelled (binance / okx answer "Couldn't cancel order of [CANCELED] status"), so a
+    /// cancel by a stale id — e.g. the old id after a move replaced the order — printed
+    /// "CANCELLED ✓" while the live replacement stayed open. When a fresh order-book read
+    /// did not contain the id, an OK reply cancelled nothing: report that instead. Returns
+    /// null when the normal result applies (book read failed, the order was active, or the
+    /// core refused).
+    /// </summary>
+    public static string? CancelNotActiveMessage(string server, string? clientOrderId, bool coreOk, bool freshBook, bool wasActive)
+    {
+        if (!coreOk || !freshBook || wasActive)
+        {
+            return null;
+        }
+        return $"[{server}] Order {clientOrderId} is not active (already cancelled, filled or replaced) — " +
+               "the core acknowledged the cancel, but there was nothing to cancel. " +
+               "If the order was moved, cancel its new id (see `orders list`).";
+    }
+
     private CommandResult CancelOrder(string[] args, string? targetProfile, bool confirmed)
     {
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
@@ -218,7 +238,7 @@ public sealed class OrdersCommand : ICommand
         string? clientOrderId = args[0];
 
         // Find the order in AccountStore
-        conn.ForceRefreshOrders();
+        bool freshBook = conn.ForceRefreshOrders();
         IReadOnlyList<OrderSnapshot>? orders = conn.AccountStore.GetOrders(activeOnly: true);
         OrderSnapshot? order = null;
         foreach (OrderSnapshot o in orders)
@@ -248,6 +268,13 @@ public sealed class OrdersCommand : ICommand
         if (notification == null)
         {
             return VendorReply.Unconfirmed($"[{conn.Name}] Cancel order {clientOrderId}");
+        }
+
+        string? notActive = CancelNotActiveMessage(conn.Name, clientOrderId, notification.IsOk, freshBook, order != null);
+        if (notActive != null)
+        {
+            return CommandResult.Fail(notActive, "not_active",
+                new { Server = conn.Name, ClientOrderId = clientOrderId, Action = "CANCEL", Acknowledged = true, WasActive = false });
         }
 
         return notification.IsOk
