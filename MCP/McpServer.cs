@@ -956,6 +956,74 @@ public sealed class McpServer
         ["mt_orders_set_leverage_buysell"] = new[] { "asset", "buy_leverage", "sell_leverage", "market" },
     };
 
+
+    private static readonly HashSet<string> BATCH_ALGO_TOOLS = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "mt_algos_batch_start",
+        "mt_algos_batch_stop",
+        "mt_algos_batch_config",
+    };
+
+    /// <summary>
+    /// The batch builders interpolate algo / key / value into
+    /// "fleet batch* algo [key value] profile1 profile2 …" and FleetCommand reads
+    /// every later token as a profile name, so a space inside algo / key / value
+    /// silently added target servers ("Shot okx-server"). A JSON object / array
+    /// value is one balanced block for the REPL tokenizer and may contain spaces.
+    /// A call with no profiles / profile used to target every connected server
+    /// (batch_stop / batch_config); it now needs all_servers=true, like batch_start.
+    /// </summary>
+    private static string? ValidateBatchAlgoArguments(Newtonsoft.Json.Linq.JObject arguments)
+    {
+        foreach (string name in new[] { "algo", "key", "value" })
+        {
+            string? val = arguments[name]?.Type == Newtonsoft.Json.Linq.JTokenType.String
+                ? arguments[name]!.Value<string>()
+                : null;
+            if (val == null || !val.Any(char.IsWhiteSpace))
+            {
+                continue;
+            }
+            string trimmed = val.Trim();
+            bool jsonBlock = name == "value" && (trimmed.StartsWith("{") || trimmed.StartsWith("["));
+            if (!jsonBlock)
+            {
+                return $"Argument '{name}' contains whitespace; rejected (every later word would be read as a target profile). " +
+                       "Use a pattern without spaces.";
+            }
+        }
+
+        bool hasTargets = HasBatchTargets(arguments);
+        bool allServers = arguments["all_servers"]?.Type == Newtonsoft.Json.Linq.JTokenType.Boolean
+            ? arguments["all_servers"]!.Value<bool>()
+            : string.Equals(arguments["all_servers"]?.Value<string>(), "true", StringComparison.OrdinalIgnoreCase);
+        if (!hasTargets && !allServers)
+        {
+            return "Batch algo tools need a target: pass profiles, profile, or all_servers=true.";
+        }
+        return null;
+    }
+
+    private static bool HasBatchTargets(Newtonsoft.Json.Linq.JObject arguments)
+    {
+        Newtonsoft.Json.Linq.JToken? profiles = arguments["profiles"];
+        if (profiles is Newtonsoft.Json.Linq.JArray arr)
+        {
+            if (arr.Any(t => !string.IsNullOrWhiteSpace(t.Type == Newtonsoft.Json.Linq.JTokenType.String ? t.Value<string>() : null)))
+            {
+                return true;
+            }
+        }
+        else if (profiles != null && profiles.Type == Newtonsoft.Json.Linq.JTokenType.String
+            && !string.IsNullOrWhiteSpace(profiles.Value<string>()))
+        {
+            return true;
+        }
+        Newtonsoft.Json.Linq.JToken? profile = arguments["profile"];
+        return profile != null && profile.Type == Newtonsoft.Json.Linq.JTokenType.String
+            && !string.IsNullOrWhiteSpace(profile.Value<string>());
+    }
+
     private static string? ValidateArguments(string toolName, Newtonsoft.Json.Linq.JObject arguments)
     {
         if (toolName == "mt_algos_create")
@@ -975,6 +1043,15 @@ public sealed class McpServer
                 {
                     return $"Argument '{name}' contains whitespace; rejected (it would shift the following positional arguments).";
                 }
+            }
+        }
+
+        if (BATCH_ALGO_TOOLS.Contains(toolName))
+        {
+            string? batchError = ValidateBatchAlgoArguments(arguments);
+            if (batchError != null)
+            {
+                return batchError;
             }
         }
 
@@ -1852,6 +1929,16 @@ public sealed class McpServer
                 }
                 return true;
             }
+        }
+        // No profiles list: target the single 'profile' the caller routed by
+        // (the dashboard sends it on every call). It used to be ignored, so the
+        // batch op silently ran on every connected server.
+        string? single = arguments["profile"]?.Type == JTokenType.String ? arguments["profile"]!.Value<string>() : null;
+        if (!string.IsNullOrWhiteSpace(single))
+        {
+            sb.Append(" ");
+            sb.Append(single.Trim());
+            return true;
         }
         return false;
     }

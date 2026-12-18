@@ -9,6 +9,23 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Batch algo tools: confirm, explicit targets, no target injection
+
+`mt_algos_batch_start` / `_stop` / `_config` (coverage v26 security review):
+
+- **confirm is required** (registry-gated). Since algo search also matches the
+  label, a broad pattern could start / stop / reconfigure many algos with no
+  confirmation, while `start_all` / `stop_all` already needed it.
+- **A target is required**: `profiles`, the single `profile` (now honoured — it
+  used to be ignored), or `all_servers=true`. `batch_stop` / `batch_config`
+  without profiles silently ran on every connected server.
+- **No whitespace in `algo` / `key` / `value`** (a JSON object / array value may
+  contain spaces). The command reads every token after them as a profile name,
+  so `algo="Shot okx-server"` silently added okx-server as a target.
+
+Confirmation tiers are now 57 registry-gated / 19 command-level / 203 without a
+confirm property (190 command surface + 13 read-only diagnostics).
+
 ### `core dashboard`: plain `Server` name; event-dispatch errors no longer swallowed
 
 - `core dashboard` marked the active connection by appending `" *"` to `Server`, which leaked into the JSON (`"okx-server *"`) and broke `data[Server=<name>]` lookups. `Server` is now the plain name, with a new boolean `Active` column.
