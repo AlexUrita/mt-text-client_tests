@@ -9,6 +9,21 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Connections: a silent core's reconnect no longer moves the active connection
+
+Raised in review of upstream PR #69; reproduced 2026-12-21 with the 3 servers connected
+(active = bybit-server, its traffic stale for 40 s): after the liveness watchdog's forced
+reconnect the active connection was okx-server (3/3), so a later write without an
+explicit profile would reach another account; and each silence produced 2-3 forced
+reconnects because every pump worker scans every connection.
+- The watchdog now reconnects in place (removes and disposes the stale connection, then
+  connects) instead of going through the public `Disconnect`, which unregistered
+  auto-reconnect and handed the active name to another profile.
+- The 60 s per-profile guard is claimed atomically (`TryClaimForcedReconnect`): one
+  silence, one reconnect.
+- A dropped connection of a persistent (auto-reconnecting) profile keeps the active name;
+  until it reconnects, commands on it fail as not connected rather than going to another
+  core. An explicit `disconnect` still moves the active name as before.
 ### Auto-stops: a bad index is refused, and writes are confirmed by read-back
 
 Raised in review of upstream PR #69; confirmed live 2026-12-21 on the 3 servers:
