@@ -172,10 +172,18 @@ public sealed class ConnectionManager : IDisposable
                 : ConnectionStateObservable.ConnectionState.Disconnected;
             State.Publish(c.Name, nextState);
             OnConnectionLost?.Invoke(c);
-            // If active connection was lost, try to pick another
+            // If the active connection was lost for good, pick another. A persistent
+            // profile reconnects by itself (ScheduleReconnectAsync / the liveness
+            // watchdog), so it KEEPS the active name: moving it would send every later
+            // write without an explicit profile to a different account (raised in the
+            // upstream PR #69 review; reproduced 2026-12-21: active flipped
+            // bybit-server → okx-server after a forced reconnect, 3/3). Until the
+            // reconnect lands, a command on the active connection fails as not
+            // connected instead of reaching another core.
             lock (_activeLock)
             {
-                if (_activeConnectionName.Equals(c.Name, StringComparison.OrdinalIgnoreCase))
+                if (!_persistentProfiles.ContainsKey(c.Name)
+                    && _activeConnectionName.Equals(c.Name, StringComparison.OrdinalIgnoreCase))
                 {
                     CoreConnection? next = null;
                     foreach (CoreConnection x in _connections.Values)
@@ -393,17 +401,51 @@ public sealed class ConnectionManager : IDisposable
             if (!conn.IsConnected) continue;
             if (!_healthRecords.TryGetValue(kv.Key, out ConnectionHealthRecord? health)) continue;
             if (now - health.LastSeen <= threshold) continue;
-            if (now - health.LastForcedReconnectUtc < TimeSpan.FromSeconds(60)) continue;
+            // Every pump worker runs this pass over every connection; claim the
+            // reconnect atomically so one silence gives one reconnect (2-3 were seen).
+            if (!TryClaimForcedReconnect(health, now)) continue;
 
-            health.LastForcedReconnectUtc = now;
             OnConnectionError?.Invoke(conn,
                 $"[{conn.Name}] no traffic from the core for {(now - health.LastSeen).TotalSeconds:F0}s — forcing a reconnect");
-            conn.Disconnect();
             ServerProfile profile = _persistentProfiles.TryGetValue(kv.Key, out ServerProfile? p) ? p : conn.Profile;
-            Connect(profile);
+            ReconnectInPlace(kv.Key, profile);
             forced++;
         }
         return forced;
+    }
+
+    private static readonly object _livenessClaimLock = new();
+
+    /// <summary>
+    /// Claim the forced reconnect of one profile for this pass: true for exactly one
+    /// caller per 60 s window, however many pump workers race for it. Public for tests.
+    /// </summary>
+    public static bool TryClaimForcedReconnect(ConnectionHealthRecord health, DateTime nowUtc)
+    {
+        lock (_livenessClaimLock)
+        {
+            if (nowUtc - health.LastForcedReconnectUtc < TimeSpan.FromSeconds(60))
+            {
+                return false;
+            }
+            health.LastForcedReconnectUtc = nowUtc;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Replace a silent connection without going through the public Disconnect, which
+    /// would unregister auto-reconnect and hand the active name to another profile.
+    /// The active name is left as it is: the new connection takes the same name.
+    /// </summary>
+    private void ReconnectInPlace(string profileName, ServerProfile profile)
+    {
+        if (_connections.TryRemove(profileName, out CoreConnection? stale))
+        {
+            Interlocked.Increment(ref _currentVersion);
+            stale.Dispose();
+        }
+        Connect(profile);
     }
 
     /// <summary>Get a specific connection by profile name.</summary>
