@@ -725,7 +725,12 @@ public sealed class CoreConnection : IDisposable
         if (_udpClient == null) { return false; }
 
         var collected = new List<T>();
+        var lastCountByMarket = new Dictionary<MarketType, Int32>();
+        IReadOnlyCollection<MarketType>? expectedMarkets = SnapshotCompletion.ExpectedMarkets(Profile.Exchange, msgType);
+        Int32 pageSize = SnapshotCompletion.PageSize(msgType);
         var done = new System.Threading.ManualResetEventSlim(false);
+        var arrived = new System.Threading.AutoResetEvent(false);
+        bool closed = false;
         int subId = -1;
         try
         {
@@ -736,9 +741,18 @@ public sealed class CoreConnection : IDisposable
                 {
                     if (data is T typed)
                     {
-                        lock (collected) { collected.Add(typed); }
-                        // Don't break early — multiple market types may arrive.
-                        done.Set();
+                        lock (collected)
+                        {
+                            if (closed) { return; }
+                            collected.Add(typed);
+                            if (SnapshotCompletion.TryDescribe(data, out MarketType market, out Int32 count))
+                            {
+                                lastCountByMarket[market] = count;
+                            }
+                            // Don't break early — multiple market types may arrive.
+                            done.Set();
+                            arrived.Set();
+                        }
                     }
                 },
                 -1,
@@ -747,9 +761,27 @@ public sealed class CoreConnection : IDisposable
             // Wait for first drop; once we have one, give a grace window for any
             // remaining markets to arrive — scaled to the observed first-drop latency
             // so a remote (high-RTT) core gets enough time (local keeps the 250ms floor).
+            // The window ends early once every expected market has replied (and, for
+            // paged order lists, the latest page is not full) — see SnapshotCompletion.
             if (done.Wait(timeoutMs))
             {
-                System.Threading.Thread.Sleep(ScaledGraceMs(Environment.TickCount64 - subscribeTick, 250));
+                Int64 deadline = Environment.TickCount64 + ScaledGraceMs(Environment.TickCount64 - subscribeTick, 250);
+                while (true)
+                {
+                    lock (collected)
+                    {
+                        if (SnapshotCompletion.IsComplete(expectedMarkets, lastCountByMarket, pageSize))
+                        {
+                            break;
+                        }
+                    }
+                    Int64 remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0)
+                    {
+                        break;
+                    }
+                    arrived.WaitOne((Int32)remaining);
+                }
             }
 
             lock (collected)
@@ -772,7 +804,11 @@ public sealed class CoreConnection : IDisposable
                 try { _udpClient.SendUDSUnsubscribe(ref subId, Profile.Exchange, NetworkMessagePriority.HIGH); }
                 catch { /* best-effort */ }
             }
+            // A late drop (e.g. a trailing history page after an early exit) must not
+            // touch the events after they are disposed.
+            lock (collected) { closed = true; }
             done.Dispose();
+            arrived.Dispose();
         }
     }
 

@@ -9,6 +9,17 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Order and account refreshes stop waiting once every market replied
+
+Transient UDS reads (`ForceRefreshOrders` / `ForceRefreshAccount`) always slept the
+full post-first-drop grace (~720–1,000 ms on the servers). Measured live
+(2026-12-21): account info sends one drop per market within ~60 ms (binance SPOT +
+FUTURES + DELIVERY, bybit / okx SPOT + FUTURES); open orders arrive in one small
+drop per market; later 100-order pages hold only closed-order history. The read now
+ends as soon as every expected market replied and, for orders, the latest page is
+not full (`Core/SnapshotCompletion.cs`). A missing market keeps the old full wait.
+Reads went from ~720–1,000 ms to ~280–470 ms.
+
 ### `algos start` / `stop` and `orders cancel` verify the outcome
 
 The core acknowledges these on receipt, not on outcome (live, 2026-12-18):
