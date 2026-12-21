@@ -9,6 +9,15 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `reports export` / `fleet-export`: default file names no longer collide
+
+Live 2026-12-21: the default file was `~/mt-reports/reports_<UTC yyyyMMdd_HHmmss>.csv`,
+so binance-server and bybit-server exporting in the same second got one name and the
+second export silently replaced the first (binance-server's 14 trades lost under
+bybit-server's 121). The default is now `reports_<profile>_<UTC yyyyMMdd_HHmmss_fff>.csv`
+(`reports_fleet_…` for the merged export), and an existing file gets a `-2`, `-3`, …
+suffix instead of being overwritten. An explicit `path` is still written as given.
+
 ### `algos start-verify` and `orders split` / `join` stop waiting out fixed sleeps
 
 - `algos start-verify` slept its whole `wait_secs` window (the suite passes 6 s) before

@@ -920,14 +920,14 @@ public static class ToolRegistry
             Prop("symbol", "string", "Symbol filter (e.g. BTCUSDT)"),
             Prop("algo", "string", "Algorithm name filter"),
             Prop("sig", "string", "Signature filter"),
-            Prop("path", "string", "Output file path (default: ~/mt-reports/reports_TIMESTAMP.csv)"),
+            Prop("path", "string", "Output file path (default: ~/mt-reports/reports_<profile>_<UTC timestamp to ms>.csv, never overwrites)"),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_reports_fleet_export",
             "Export trade reports from ALL connected servers merged into a single CSV file. " +
             "Trades are sorted by close time across all servers. Ideal for consolidated P&L analysis.",
             Prop("period", "string", "Time period: today, 24h, 7d, 30d, 90d (default: 24h)"),
             Prop("symbol", "string", "Symbol filter (e.g. BTCUSDT)"),
-            Prop("path", "string", "Output file path (default: ~/mt-reports/reports_TIMESTAMP.csv)"));
+            Prop("path", "string", "Output file path (default: ~/mt-reports/reports_fleet_<UTC timestamp to ms>.csv, never overwrites)"));
         yield return Tool("mt_reports_store",
             "Store trade report query results locally with a name. " +
             "Stored sets can be retrieved, displayed, and exported later without re-querying Core.",
