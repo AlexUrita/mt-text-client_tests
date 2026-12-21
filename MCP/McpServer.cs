@@ -1004,6 +1004,39 @@ public sealed class McpServer
         return null;
     }
 
+    private static readonly HashSet<string> AUTOSTOP_INDEX_TOOLS = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "mt_autostops_edit",
+        "mt_autostops_delete",
+        "mt_autostops_start",
+        "mt_autostops_stop",
+    };
+
+    /// <summary>
+    /// Live 2026-12-21: a non-numeric index became 0 for edit / delete (the call acted on
+    /// auto-stop #0) and was dropped for start / stop (the call acted on EVERY auto-stop).
+    /// An index, when given, must be a non-negative integer. An omitted or empty index
+    /// still means "all" for start / stop; edit / delete require it (schema).
+    /// </summary>
+    public static string? ValidateAutoStopIndex(Newtonsoft.Json.Linq.JObject arguments)
+    {
+        Newtonsoft.Json.Linq.JToken? token = arguments["index"];
+        if (token == null || token.Type == Newtonsoft.Json.Linq.JTokenType.Null)
+        {
+            return null;
+        }
+        string text = token.Type == Newtonsoft.Json.Linq.JTokenType.Integer
+            ? token.Value<long>().ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : (token.Type == Newtonsoft.Json.Linq.JTokenType.String ? token.Value<string>() ?? "" : token.ToString());
+        if (text.Length == 0)
+        {
+            return null;
+        }
+        return Commands.AutoStopWriteCheck.TryParseIndex(text, out _)
+            ? null
+            : $"Argument 'index' must be a non-negative integer (got '{text}'); rejected — use mt_autostops_list to find the index.";
+    }
+
     private static bool HasBatchTargets(Newtonsoft.Json.Linq.JObject arguments)
     {
         Newtonsoft.Json.Linq.JToken? profiles = arguments["profiles"];
@@ -1052,6 +1085,15 @@ public sealed class McpServer
             if (batchError != null)
             {
                 return batchError;
+            }
+        }
+
+        if (AUTOSTOP_INDEX_TOOLS.Contains(toolName))
+        {
+            string? indexError = ValidateAutoStopIndex(arguments);
+            if (indexError != null)
+            {
+                return indexError;
             }
         }
 
@@ -2406,11 +2448,11 @@ public sealed class McpServer
         return string.Join(" ", parts) + profileSuffix + confirm;
     }
 
-    private static string BuildAutoStopEditCommand(JObject arguments, string profileSuffix, string confirm)
+    private static string? BuildAutoStopEditCommand(JObject arguments, string profileSuffix, string confirm)
     {
         var parts = new List<string> { "autostops edit" };
         string idx = arguments["index"]?.Value<string>() ?? "";
-        if (!int.TryParse(idx, out _)) idx = "0";
+        if (!Commands.AutoStopWriteCheck.TryParseIndex(idx, out _)) return null;   // ValidateAutoStopIndex refuses it first
         parts.Add(idx);
         AppendFlag(parts, "--max-loss", arguments["max_loss"]?.Value<string>());
         AppendFlag(parts, "--name", arguments["name"]?.Value<string>(), allowSpaces: false);
@@ -2426,17 +2468,23 @@ public sealed class McpServer
         return string.Join(" ", parts) + profileSuffix + confirm;
     }
 
-    private static string BuildAutoStopToggleCommand(string verb, JObject arguments, string profileSuffix, string confirm)
+    private static string? BuildAutoStopToggleCommand(string verb, JObject arguments, string profileSuffix, string confirm)
     {
+        // Omitted / empty index = every auto-stop (documented). Anything else must be an
+        // index: a bad one used to be dropped here, turning the call into "all".
         string idx = arguments["index"]?.Value<string>() ?? "";
-        string idxPart = (!string.IsNullOrWhiteSpace(idx) && int.TryParse(idx, out int _)) ? $" {idx}" : "";
-        return $"autostops {verb}{idxPart}{profileSuffix}{confirm}";
+        if (idx.Length == 0)
+        {
+            return $"autostops {verb}{profileSuffix}{confirm}";
+        }
+        if (!Commands.AutoStopWriteCheck.TryParseIndex(idx, out _)) return null;   // ValidateAutoStopIndex refuses it first
+        return $"autostops {verb} {idx}{profileSuffix}{confirm}";
     }
 
-    private static string BuildAutoStopDeleteCommand(JObject arguments, string profileSuffix, string confirm)
+    private static string? BuildAutoStopDeleteCommand(JObject arguments, string profileSuffix, string confirm)
     {
         string idx = arguments["index"]?.Value<string>() ?? "";
-        if (!int.TryParse(idx, out _)) idx = "0";
+        if (!Commands.AutoStopWriteCheck.TryParseIndex(idx, out _)) return null;   // ValidateAutoStopIndex refuses it first
         return $"autostops delete {idx}{profileSuffix}{confirm}";
     }
 
