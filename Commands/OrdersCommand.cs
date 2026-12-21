@@ -2247,9 +2247,13 @@ public sealed class OrdersCommand : ICommand
                 $"still open after 6s (TPSL {tpslId}). Re-check with `account positions` / `tpsl list`.{orderTypeNote}");
         }
         return result.IsOk
+            // Live 2026-12-21 (bybit): the core acks a panic on receipt and closes the
+            // position 0.3–44 s later, so an open position here is usually still settling.
             ? CommandResult.Ok(
-                $"[{conn.Name}] Close-by-TPSL: TPSL {tpslId} {result.notificationCode} " +
-                $"(ack OK; position still shows open — may settle shortly, re-check `account positions`){orderTypeNote}")
+                $"[{conn.Name}] Close-by-TPSL: {verifySymbol} {verifySide} — TPSL {tpslId} {result.notificationCode} " +
+                "(ack OK; position still shows open after 6s — the core can take up to ~45 s to close it, " +
+                $"re-check `account positions`){orderTypeNote}",
+                new { Server = conn.Name, Symbol = verifySymbol, Side = verifySide.ToString(), TpslId = tpslId, Outcome = "settling" })
             : CommandResult.Fail(
                 $"[{conn.Name}] Close-by-TPSL failed: {result.notificationCode} — {result.msgString}{orderTypeNote}");
     }

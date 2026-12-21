@@ -9,6 +9,14 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `orders close-by-tpsl`: the "still settling" reply names the position
+
+Live 2026-12-21 (bybit-server): the core acks a panic on receipt and closes the
+position 0.3–44 s later, so about 1 in 8 calls ended on "ack OK; position still
+shows open". That reply now names the symbol and side, says the core can take up
+to ~45 s, and returns `data` (`Symbol`, `Side`, `TpslId`, `Outcome = "settling"`)
+so callers can wait on the position book instead of parsing text.
+
 ### Order and account refreshes stop waiting once every market replied
 
 Transient UDS reads (`ForceRefreshOrders` / `ForceRefreshAccount`) always slept the
