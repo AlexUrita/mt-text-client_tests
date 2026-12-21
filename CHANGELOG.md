@@ -9,6 +9,15 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `algos start-verify` and `orders split` / `join` stop waiting out fixed sleeps
+
+- `algos start-verify` slept its whole `wait_secs` window (the suite passes 6 s) before
+  a single read. It now polls the algo store every 100 ms and returns as soon as the
+  algo is verified; a silent init failure never verifies, so it still waits the full
+  window. `waitedSecs` is now the actual wait, to 0.1 s.
+- `orders split` / `join` slept 750 ms before the first TPSL-book read-back. The book is
+  now read first and the pause only sits between reads.
+
 ### `exchange screen`: `max_lot_notional` skips pairs whose smallest lot is too expensive
 
 Live 2026-12-21 (okx-server): a Depth Shots group with an emulated 1 USDT order placed

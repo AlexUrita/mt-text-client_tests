@@ -246,7 +246,7 @@ public static class ToolRegistry
         // Algo verification — silent-init-failure detection
         yield return Tool("mt_algos_start_verified",
             "Start an algorithm and verify it initialized successfully. " +
-            "Waits wait_secs seconds then checks isRunning, symbol, and marketType. " +
+            "Polls for up to wait_secs seconds (returning as soon as the algo is verified) and checks isRunning, symbol, and marketType. " +
             "Returns status: VERIFIED | INIT_FAILURE_SUSPECTED | RUNNING_UNCONFIRMED | NOT_RUNNING.",
             Prop("id",         "string", "Algorithm ID to start",                  required: true),
             Prop("wait_secs",  "string", "Seconds to wait for init (1-30, default 4)"),

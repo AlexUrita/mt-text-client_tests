@@ -2812,14 +2812,36 @@ public sealed class AlgosCommand : ICommand
         // Start the algo (reuse existing AlgoAction)
         CommandResult startResult = AlgoAction(new[] { id.ToString() }, AlgoActionType.START, targetProfile);
 
-        // Wait for initialization window
-        Thread.Sleep(waitSeconds * 1_000);
-
-        // Re-read algo state
+        // Poll the store through the initialization window and stop as soon as the
+        // algo is verified (running with a resolved symbol/market, or a scanner group).
+        // A silent init failure never resolves, so it still waits out the full window.
+        // The old fixed sleep cost the whole window (suite: 6 s) on every call.
         CoreConnection? conn = ResolveConnection(targetProfile, out _);
+        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
         AlgorithmData? postStart = conn?.AlgoStore.FindById(id);
+        while (!IsVerified(postStart) && waited.ElapsedMilliseconds < waitSeconds * 1_000L)
+        {
+            Thread.Sleep(ALGO_STATE_POLL_MS);
+            postStart = conn?.AlgoStore.FindById(id);
+        }
 
-        return EvaluateVerification(conn?.Name ?? "?", id, postStart, waitSeconds, startResult.Message);
+        return EvaluateVerification(conn?.Name ?? "?", id, postStart,
+            Math.Round(waited.ElapsedMilliseconds / 1000.0, 1), startResult.Message);
+    }
+
+    /// <summary>True when the algo runs and is not the silent-init-failure pattern:
+    /// a non-trading algo, a scanner group, or a single algo with symbol and market
+    /// resolved (from the row or its config). Same rule as the VERIFIED status.</summary>
+    public static bool IsVerified(AlgorithmData? algo)
+    {
+        if (algo == null || !algo.isRunning)
+        {
+            return false;
+        }
+        AlgoSymbolMarket resolved = AlgoSymbolMarket.Resolve(algo);
+        return !algo.isTradingAlgo
+            || AlgoTypeNames.IsScannerSignature(algo.signature)
+            || (resolved.SymbolResolved && resolved.MarketResolved);
     }
 
     /// <summary>
@@ -2845,7 +2867,7 @@ public sealed class AlgosCommand : ICommand
     /// Heuristic: trading algo shows isRunning=true but symbol is empty and
     /// marketType is still UNKNOWN (0). This indicates Init() failed silently.
     /// </summary>
-    private static CommandResult EvaluateVerification(string server, long id, AlgorithmData? algo, int waitedSecs, string startMsg)
+    private static CommandResult EvaluateVerification(string server, long id, AlgorithmData? algo, double waitedSecs, string startMsg)
     {
         if (algo == null)
             return CommandResult.Fail($"[{server}] Algorithm {id} not found after operation.");
@@ -2876,7 +2898,7 @@ public sealed class AlgosCommand : ICommand
 
         // Verified: running AND (not a trading algo, a group scanner, or has a
         // resolved single symbol+market).
-        bool verified = algo.isRunning && (!isTradingAlgo || isShotGroup || (!symEmpty && !mktUnknown));
+        bool verified = IsVerified(algo);
 
         string status = bug13Detected      ? "BUG13_SUSPECTED"
                       : verified           ? "VERIFIED"

@@ -1972,9 +1972,17 @@ public sealed class OrdersCommand : ICommand
         IReadOnlyList<TpslEntry> after = before;
         bool confirmed = false;
         System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        // Read first, then pause between reads: the book is often updated by the
+        // time the reply arrives, and the old leading 750 ms sleep cost that on
+        // every split / join.
+        bool firstRead = true;
         while (sw.ElapsedMilliseconds < 6_000)
         {
-            System.Threading.Thread.Sleep(750);
+            if (!firstRead)
+            {
+                System.Threading.Thread.Sleep(750);
+            }
+            firstRead = false;
             if (TpslBookRead.TryRead(conn, 2_000))
             {
                 after = TpslSplitJoinReadBack.ForSymbol(TpslBook(conn), symbol);
