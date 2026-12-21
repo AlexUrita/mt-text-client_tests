@@ -359,28 +359,66 @@ public sealed class AutoStopsCommand : ICommand
             isRunning = false,
         };
 
-        conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceAddRequestData { AutoStop = autostop });
         conn.ForceRefreshAutoStops();
+        HashSet<long> beforeIds = conn.AutoStopStore.Balance.Select(a => a.id).ToHashSet();
+        conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceAddRequestData { AutoStop = autostop });
 
+        long? newId = null;
+        bool added = AwaitFreshBalance(conn, list => (newId = AutoStopWriteCheck.FindAdded(beforeIds, list, autostop)) != null);
+        int count = conn.AutoStopStore.Balance.Count;
+        if (!added)
+        {
+            return CommandResult.Fail(
+                $"[{conn.Name}] Balance auto-stop add sent, but a fresh auto-stop list does not show it — unconfirmed; " +
+                "re-check with `autostops list` before retrying.",
+                "unconfirmed", new { Server = conn.Name, BalanceCount = count });
+        }
         return CommandResult.Ok(
-            $"[{conn.Name}] Balance auto-stop created (disabled — use 'autostops start' to activate). " +
-            $"Now {conn.AutoStopStore.Balance.Count} balance auto-stop(s).",
-            new { Server = conn.Name, BalanceCount = conn.AutoStopStore.Balance.Count });
+            $"[{conn.Name}] Balance auto-stop id={newId} created (disabled — use 'autostops start' to activate). " +
+            $"Now {count} balance auto-stop(s).",
+            new { Server = conn.Name, Id = newId, BalanceCount = count });
     }
+
+    /// <summary>
+    /// Refresh the auto-stop list until <paramref name="applied"/> holds on a FRESH list
+    /// (a failed refresh never counts) or the read-back window ends. The core applies
+    /// these requests without a reply; the fresh list is the only confirmation.
+    /// </summary>
+    private static bool AwaitFreshBalance(CoreConnection conn, Func<IReadOnlyList<AutoStopOnBalanceData>, bool> applied)
+    {
+        System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (conn.ForceRefreshAutoStops(2_000) && applied(conn.AutoStopStore.Balance))
+            {
+                return true;
+            }
+            if (sw.ElapsedMilliseconds >= WRITE_READBACK_MS)
+            {
+                return false;
+            }
+            System.Threading.Thread.Sleep(WRITE_READBACK_POLL_MS);
+        }
+    }
+
+    private const int WRITE_READBACK_MS = 3_000;
+    private const int WRITE_READBACK_POLL_MS = 250;
 
     private CommandResult HandleEdit(List<string> args, string? targetProfile, bool confirmed)
     {
         if (!confirmed) return CommandResult.Fail("autostops edit requires --confirm.");
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
         if (conn == null) return error!;
-        if (args.Count == 0 || !int.TryParse(args[0], out int idx))
-            return CommandResult.Fail("Usage: autostops edit <index> [flags] --confirm");
+        if (args.Count == 0 || !AutoStopWriteCheck.TryParseIndex(args[0], out int idx))
+            return CommandResult.Fail("Usage: autostops edit <index> [flags] --confirm (index: a non-negative integer)");
 
         conn.ForceRefreshAutoStops();
         IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
         if (idx < 0 || idx >= balance.Count)
             return CommandResult.Fail($"Index {idx} out of range (have {balance.Count} balance auto-stop(s)).");
-        AutoStopOnBalanceData a = balance[idx];
+        // Edit a copy: the stored entry must stay as the core last reported it, so the
+        // read-back below compares against a fresh list rather than our own change.
+        AutoStopOnBalanceData a = new AutoStopOnBalanceData(balance[idx]);
 
         var flags = ParseFlags(args.GetRange(1, args.Count - 1));
         if (flags.TryGetValue("--max-loss", out string? mls) && double.TryParse(mls, NumberStyles.Any, CultureInfo.InvariantCulture, out double ml))
@@ -397,7 +435,14 @@ public sealed class AutoStopsCommand : ICommand
             a.isRunning = en.Equals("true", StringComparison.OrdinalIgnoreCase) || en == "1";
 
         conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceUpdateRequestData { AutoStop = a });
-        conn.ForceRefreshAutoStops();
+        bool applied = AwaitFreshBalance(conn, list => list.Any(x => AutoStopWriteCheck.SameSettings(a, x)));
+        if (!applied)
+        {
+            return CommandResult.Fail(
+                $"[{conn.Name}] Balance auto-stop id={a.id} update sent, but a fresh auto-stop list does not show the new " +
+                "settings — unconfirmed; re-check with `autostops list` before retrying.",
+                "unconfirmed", new { Server = conn.Name, Index = idx, a.id });
+        }
         return CommandResult.Ok(
             $"[{conn.Name}] Balance auto-stop id={a.id} updated.",
             new { Server = conn.Name, Index = idx, a.id });
@@ -412,8 +457,15 @@ public sealed class AutoStopsCommand : ICommand
         conn.ForceRefreshAutoStops();
         IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
 
+        // No index = every balance auto-stop (documented). A token that is not an index is
+        // refused: it used to fall through to "every auto-stop".
         int? idx = null;
-        if (args.Count > 0 && int.TryParse(args[0], out int parsedIndex)) idx = parsedIndex;
+        if (args.Count > 0)
+        {
+            if (!AutoStopWriteCheck.TryParseIndex(args[0], out int parsedIndex))
+                return CommandResult.Fail($"Usage: autostops {verb} [index] --confirm (index: a non-negative integer; got '{args[0]}')");
+            idx = parsedIndex;
+        }
 
         IEnumerable<AutoStopOnBalanceData> targets;
         if (idx == null)
@@ -428,18 +480,27 @@ public sealed class AutoStopsCommand : ICommand
         }
 
         int count = 0;
+        List<long> ids = new List<long>();
         foreach (AutoStopOnBalanceData a in targets)
         {
             AutoStopRequestData req = enabled
                 ? new AutoStopOnBalanceRunRequestData { AutoStop = a }
                 : new AutoStopOnBalanceStopRequestData { AutoStop = a };
             conn.SendAutoStopBalanceRequest(req);
+            ids.Add(a.id);
             count++;
         }
-        conn.ForceRefreshAutoStops();
+        string state = enabled ? "STARTED" : "STOPPED";
+        if (count > 0 && !AwaitFreshBalance(conn, list => AutoStopWriteCheck.AllInState(list, ids, enabled)))
+        {
+            return CommandResult.Fail(
+                $"[{conn.Name}] {count} balance auto-stop(s) {verb} sent, but a fresh auto-stop list does not show them " +
+                $"{state} — unconfirmed; re-check with `autostops list` before retrying.",
+                "unconfirmed", new { Server = conn.Name, Enabled = enabled, Count = count, Ids = ids });
+        }
         return CommandResult.Ok(
-            $"[{conn.Name}] {count} balance auto-stop(s) {(enabled ? "STARTED" : "STOPPED")}.",
-            new { Server = conn.Name, Enabled = enabled, Count = count });
+            $"[{conn.Name}] {count} balance auto-stop(s) {state}.",
+            new { Server = conn.Name, Enabled = enabled, Count = count, Ids = ids });
     }
 
     private CommandResult HandleDelete(List<string> args, string? targetProfile, bool confirmed)
@@ -447,8 +508,8 @@ public sealed class AutoStopsCommand : ICommand
         if (!confirmed) return CommandResult.Fail("autostops delete requires --confirm.");
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
         if (conn == null) return error!;
-        if (args.Count == 0 || !int.TryParse(args[0], out int idx))
-            return CommandResult.Fail("Usage: autostops delete <index> --confirm");
+        if (args.Count == 0 || !AutoStopWriteCheck.TryParseIndex(args[0], out int idx))
+            return CommandResult.Fail("Usage: autostops delete <index> --confirm (index: a non-negative integer)");
 
         conn.ForceRefreshAutoStops();
         IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
@@ -457,7 +518,13 @@ public sealed class AutoStopsCommand : ICommand
         AutoStopOnBalanceData a = balance[idx];
 
         conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceRemoveRequestData { AutoStop = a });
-        conn.ForceRefreshAutoStops();
+        if (!AwaitFreshBalance(conn, list => list.All(x => x.id != a.id)))
+        {
+            return CommandResult.Fail(
+                $"[{conn.Name}] Balance auto-stop id={a.id} delete sent, but it is still in a fresh auto-stop list — " +
+                "unconfirmed; re-check with `autostops list` before retrying.",
+                "unconfirmed", new { Server = conn.Name, a.id, BalanceCount = conn.AutoStopStore.Balance.Count });
+        }
         return CommandResult.Ok(
             $"[{conn.Name}] Balance auto-stop id={a.id} deleted (remaining: {conn.AutoStopStore.Balance.Count}).",
             new { Server = conn.Name, RemovedId = a.id, BalanceCount = conn.AutoStopStore.Balance.Count });
