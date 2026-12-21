@@ -998,7 +998,7 @@ MIT — see [LICENSE](LICENSE).
 | `mt_algos_start` | Start an algorithm | `id` | — |
 | `mt_algos_stop` | Stop an algorithm | `id` | — |
 | `mt_algos_start_all` | Start all algorithms (requires confirm=true). Bulk operation: starts every algo on the target server. | `confirm` | ✓ |
-| `mt_algos_start_verified` | Start an algorithm and verify it initialized successfully. Waits wait_secs seconds then checks isRunning, symbol, and marketType. Returns status: VERIFIED \| INIT_FAILURE_SUSPECTED \| RUNNING_UNCONFIRMED \| NOT_RUNNING. | `id` | — |
+| `mt_algos_start_verified` | Start an algorithm and verify it initialized successfully. Polls for up to wait_secs seconds (returning as soon as the algo is verified) and checks isRunning, symbol, and marketType. Returns status: VERIFIED \| INIT_FAILURE_SUSPECTED \| RUNNING_UNCONFIRMED \| NOT_RUNNING. | `id` | — |
 | `mt_algos_verify` | Verify current state of a running algorithm — checks for the silent-init-failure pattern (isRunning=true but symbol/market unresolved). Does NOT start the algo. | `id` | — |
 | `mt_algos_stop_all` | Stop all algorithms (requires confirm=true). Bulk operation: stops every running algo on the target server. | `confirm` | ✓ |
 | `mt_algos_batch_start` | Start an algorithm (matched by name/signature/symbol/label pattern) across multiple servers in parallel. Searches each server for algos matching the pattern and starts all matches (requires confirm=true). Use mt_algos_batch_stop to reverse. SAFETY: requires profiles, profile, or all_servers=true. | `algo`, `confirm` | ✓ |
