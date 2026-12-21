@@ -9,6 +9,21 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Auto-stops: a bad index is refused, and writes are confirmed by read-back
+
+Raised in review of upstream PR #69; confirmed live 2026-12-21 on the 3 servers:
+- `mt_autostops_edit` / `delete` turned a non-numeric `index` into `0` (the call acted
+  on auto-stop #0), and `mt_autostops_start` / `stop` dropped it (the call acted on every
+  auto-stop). An index, when given, must now be a non-negative integer; an omitted one
+  still means "all" for start / stop. The REPL `autostops start|stop <token>` refuses a
+  non-index token too.
+- add / edit / delete / start / stop reported success after a refresh without comparing.
+  Each now waits (≤ 3 s) for a fresh auto-stop list that shows the change — the new
+  entry, the new settings, the id gone, the running state — and otherwise returns
+  `unconfirmed`. Edit changes a copy, so the stored entry is never mistaken for the
+  core's answer. The native client also confirms these only through the core's pushed
+  list events.
+
 ### `reports export` / `fleet-export`: default file names no longer collide
 
 Live 2026-12-21: the default file was `~/mt-reports/reports_<UTC yyyyMMdd_HHmmss>.csv`,
