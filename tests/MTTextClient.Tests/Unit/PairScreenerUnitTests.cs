@@ -177,4 +177,66 @@ public sealed class PairScreenerUnitTests
         cmd.Should().Be("exchange screen market=FUTURES min_qav=50000000 max_qav=300000000 max_mark_price=5.5 " +
             "exclude_categories=equity,indexevil @binance-server");
     }
+
+    // Live 2026-12-21 (okx-server): the Depth Shots emulated 1 USDT order is rounded DOWN to the
+    // step, so INIT-USDT-SWAP (step 10, mark 0.228) got 0 and nothing was placed; WLD (step 1) placed.
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Screen_max_lot_notional_drops_pairs_whose_smallest_lot_costs_more()
+    {
+        TradePairSnapshot[] pairs =
+        {
+            Pair("init-usdt-swap", minQty: 10, step: 10),
+            Pair("wld-usdt-swap", minQty: 1, step: 1),
+            Pair("pepe-usdt-swap", minQty: 1_000_000, step: 1_000_000),
+        };
+        Dictionary<string, PairLiveMetrics> m = new Dictionary<string, PairLiveMetrics>
+        {
+            ["init-usdt-swap"] = new PairLiveMetrics(65_000_000, 0.22838),
+            ["wld-usdt-swap"] = new PairLiveMetrics(67_000_000, 0.2356),
+            ["pepe-usdt-swap"] = new PairLiveMetrics(97_000_000, 0.0000039111),
+        };
+        PairScreenCriteria criteria = new PairScreenCriteria
+        {
+            MinQav24h = 50_000_000, MaxQav24h = 300_000_000, MaxMarkPrice = 1, MaxLotNotional = 1,
+        };
+
+        IReadOnlyList<PairScreenCandidate> hits = PairScreener.Screen(pairs, m, criteria);
+
+        hits.Select(h => h.SymbolLower).Should().Equal("wld-usdt-swap");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void Screen_without_max_lot_notional_keeps_every_lot_size()
+    {
+        TradePairSnapshot[] pairs = { Pair("init-usdt-swap", minQty: 10, step: 10), Pair("wld-usdt-swap") };
+        Dictionary<string, PairLiveMetrics> m = new Dictionary<string, PairLiveMetrics>
+        {
+            ["init-usdt-swap"] = new PairLiveMetrics(65_000_000, 0.22838),
+            ["wld-usdt-swap"] = new PairLiveMetrics(67_000_000, 0.2356),
+        };
+
+        PairScreener.Screen(pairs, m, Window).Should().HaveCount(2);
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(10, 10, 0.22838, 2.2838)]
+    [InlineData(1, 1, 0.2356, 0.2356)]
+    [InlineData(0.1, 1, 2.0, 2.0)]
+    [InlineData(1, 0.1, 2.0, 2.0)]
+    public void LotNotional_uses_the_larger_of_min_qty_and_step(double minQty, double step, double mark, double expected)
+        => PairScreener.LotNotional(minQty, step, mark).Should().BeApproximately(expected, 1e-9);
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void BuildExchangeScreenCommand_lowers_max_lot_notional()
+    {
+        JObject args = JObject.Parse("{\"max_mark_price\":1,\"max_lot_notional\":1}");
+
+        McpServer.BuildExchangeScreenCommand(args, " @okx-server")
+            .Should().Be("exchange screen max_mark_price=1 max_lot_notional=1 @okx-server");
+    }
 }

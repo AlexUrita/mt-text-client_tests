@@ -9,6 +9,15 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `exchange screen`: `max_lot_notional` skips pairs whose smallest lot is too expensive
+
+Live 2026-12-21 (okx-server): a Depth Shots group with an emulated 1 USDT order placed
+nothing on INIT-USDT-SWAP — the core rounds the order DOWN to the step (10 contracts at
+0.228 = 2.28 USDT), so it became 0 — while WLD-USDT-SWAP (step 1) placed every time. The
+suite's screen pick follows the 24h volume ranking, so the test failed whenever such a
+pair ranked into its slot. `max_lot_notional=N` drops pairs whose max(MinQty, StepSize) ×
+mark price exceeds N; the criteria echo it as `MaxLotNotional`.
+
 ### `orders close-by-tpsl`: the "still settling" reply names the position
 
 Live 2026-12-21 (bybit-server): the core acks a panic on receipt and closes the
