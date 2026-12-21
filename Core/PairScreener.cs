@@ -22,6 +22,11 @@ public sealed class PairScreenCriteria
     public double FallbackMinNotional { get; init; } = 5;
     /// <summary>Size the order to at least this notional (e.g. a test that splits it into parts).</summary>
     public double TargetNotional { get; init; } = 0;
+    /// <summary>Skip pairs whose smallest tradable lot (max of MinQty and StepSize, times the mark
+    /// price) costs more than this, in quote units. A Depth Shots emulated 1 USDT order is rounded
+    /// DOWN to the step by the core, so on okx INIT-USDT-SWAP (step 10, mark 0.23) it became 0 and
+    /// nothing was placed (live 2026-12-21).</summary>
+    public double MaxLotNotional { get; init; } = double.MaxValue;
     /// <summary>Skip dated (delivery) contracts listed under FUTURES, e.g. bybit "dogeusdt-01jan27", okx "BTC-USDT-261226".</summary>
     public bool PerpetualOnly { get; init; } = true;
     public int Limit { get; init; } = 10;
@@ -96,6 +101,10 @@ public static class PairScreener
             {
                 continue;
             }
+            if (LotNotional(p.MinQty, p.StepSize, m.MarkPrice) > criteria.MaxLotNotional)
+            {
+                continue;
+            }
 
             double minNotional = p.MinNotional > 0 ? p.MinNotional : criteria.FallbackMinNotional;
             double qty = MinOrderQty(p.MinQty, p.StepSize, minNotional, m.MarkPrice, criteria.NotionalBufferPct);
@@ -147,6 +156,13 @@ public static class PairScreener
             qty = Math.Ceiling(qty / step) * step;
         }
         return (double)qty;
+    }
+
+    /// <summary>Cost of the smallest quantity the exchange accepts (the larger of MinQty and
+    /// StepSize) at <paramref name="markPrice"/>.</summary>
+    public static double LotNotional(double minQty, double stepSize, double markPrice)
+    {
+        return Math.Max(Math.Max(minQty, 0), Math.Max(stepSize, 0)) * Math.Max(markPrice, 0);
     }
 
     /// <summary>

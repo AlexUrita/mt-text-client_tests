@@ -167,6 +167,7 @@ public static class ToolRegistry
             Prop("buffer_pct", "number", "Percent added over the min notional when sizing MinOrderQty (default: 10)"),
             Prop("min_notional", "number", "Min notional used when the exchange reports none, e.g. bybit/okx (default: 5)"),
             Prop("target_notional", "number", "Size MinOrderQty to at least this notional, e.g. for an order a test splits into parts (default: 0 = off)"),
+            Prop("max_lot_notional", "number", "Skip pairs whose smallest lot (max of MinQty and StepSize) costs more than this at the mark price, e.g. 1 for a Depth Shots emulated 1 USDT order (default: off)"),
             Prop("perpetual_only", "boolean", "Skip dated delivery contracts listed under FUTURES (default: true)"),
             Prop("limit", "number", "Maximum pairs returned (default: 10, max 100)"),
             Prop("profile", "string", "Target server profile"));

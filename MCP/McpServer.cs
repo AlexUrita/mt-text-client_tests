@@ -2481,7 +2481,7 @@ public sealed class McpServer
     {
         var parts = new List<string> { "exchange screen" };
         string[] keys = { "market", "quote", "min_qav", "max_qav", "max_mark_price", "exclude_categories", "buffer_pct",
-            "min_notional", "target_notional", "perpetual_only", "limit" };
+            "min_notional", "target_notional", "max_lot_notional", "perpetual_only", "limit" };
         foreach (string key in keys)
         {
             JToken? token = arguments[key];
