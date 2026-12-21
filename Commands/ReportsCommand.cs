@@ -900,7 +900,7 @@ public sealed class ReportsCommand : ICommand
         }
 
         string csv = ReportCsvExporter.GenerateCsv(readable, conn.Name);
-        string outputPath = ReportCsvExporter.WriteToFile(csv, filePath);
+        string outputPath = ReportCsvExporter.WriteToFile(csv, filePath, conn.Name);
 
         string success = $"[{conn.Name}] Exported {readable.Count} trades to: {outputPath}";
         if (droppedRows > 0)
@@ -1047,7 +1047,7 @@ public sealed class ReportsCommand : ICommand
 
         var mergedReports = new Dictionary<string, List<ReportData>>(reportsByServer);
         string csv = ReportCsvExporter.GenerateMergedCsv(mergedReports);
-        string outputPath = ReportCsvExporter.WriteToFile(csv, filePath);
+        string outputPath = ReportCsvExporter.WriteToFile(csv, filePath, ReportCsvExporter.FLEET_LABEL);
 
         int totalTrades = 0;
         foreach (KeyValuePair<string, List<ReportData>> kvp in reportsByServer)

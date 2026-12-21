@@ -69,15 +69,26 @@ public static class ReportCsvExporter
         return sb.ToString();
     }
 
-    public static string WriteToFile(string csvContent, string? filePath)
+    /// <summary>Label for the merged fleet export's default file name.</summary>
+    public const string FLEET_LABEL = "fleet";
+
+    /// <summary>
+    /// Write the CSV. With no <paramref name="filePath"/>, the default is
+    /// ~/mt-reports/reports_&lt;label&gt;_&lt;UTC yyyyMMdd_HHmmss_fff&gt;.csv and never
+    /// overwrites an existing file. Live 2026-12-21: the old default
+    /// (reports_&lt;yyyyMMdd_HHmmss&gt;.csv) gave two servers exporting in the same
+    /// second one file, and the second silently replaced the first (binance-server's
+    /// 14 trades lost under bybit-server's 121). An explicit path is the caller's
+    /// choice and is written as given.
+    /// </summary>
+    public static string WriteToFile(string csvContent, string? filePath, string? label = null)
     {
         if (string.IsNullOrEmpty(filePath))
         {
-            string timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
-            filePath = Path.Combine(
-                HomePaths.UserProfile,
-                "mt-reports",
-                $"reports_{timestamp}.csv");
+            string directoryPath = Path.Combine(HomePaths.UserProfile, "mt-reports");
+            filePath = UniquePath(
+                Path.Combine(directoryPath, DefaultFileName(label, DateTime.UtcNow)),
+                File.Exists);
         }
 
         string? directory = Path.GetDirectoryName(filePath);
@@ -88,6 +99,55 @@ public static class ReportCsvExporter
 
         File.WriteAllText(filePath, csvContent, Encoding.UTF8);
         return filePath;
+    }
+
+    /// <summary>Default export file name: reports_&lt;label&gt;_&lt;UTC yyyyMMdd_HHmmss_fff&gt;.csv,
+    /// or reports_&lt;timestamp&gt;.csv without a label. The label (a profile name or
+    /// <see cref="FLEET_LABEL"/>) keeps only letters, digits, '.', '_' and '-'.</summary>
+    public static string DefaultFileName(string? label, DateTime utcNow)
+    {
+        string timestamp = utcNow.ToString("yyyyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture);
+        string safe = SanitizeLabel(label);
+        return safe.Length == 0 ? $"reports_{timestamp}.csv" : $"reports_{safe}_{timestamp}.csv";
+    }
+
+    /// <summary>Profile names become part of a file name: anything outside
+    /// [A-Za-z0-9._-] turns into '-', and leading dots are dropped.</summary>
+    public static string SanitizeLabel(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(label.Length);
+        foreach (char c in label.Trim())
+        {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                || c == '.' || c == '_' || c == '-';
+            sb.Append(ok ? c : '-');
+        }
+        return sb.ToString().TrimStart('.');
+    }
+
+    /// <summary>The path itself when free, else the first free "&lt;name&gt;-2.csv",
+    /// "&lt;name&gt;-3.csv", … so a default-named export never overwrites another.</summary>
+    public static string UniquePath(string path, Func<string, bool> exists)
+    {
+        if (!exists(path))
+        {
+            return path;
+        }
+        string directory = Path.GetDirectoryName(path) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(path);
+        string extension = Path.GetExtension(path);
+        for (int n = 2; ; n++)
+        {
+            string candidate = Path.Combine(directory, $"{stem}-{n}{extension}");
+            if (!exists(candidate))
+            {
+                return candidate;
+            }
+        }
     }
 
     private static void AppendRow(StringBuilder sb, ReportData r, string serverName)
