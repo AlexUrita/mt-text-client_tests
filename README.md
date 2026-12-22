@@ -1070,14 +1070,14 @@ MIT — see [LICENSE](LICENSE).
 | `mt_monitor_health` | Health assessment with trend analysis. Checks CPU, memory, threads, exchange latency, UDS data streams, and detects memory/thread growth trends. Returns HEALTHY/WARNING/CRITICAL. | — | — |
 | `mt_monitor_performance` | Get time-series performance snapshots. Each snapshot includes CPU, memory, threads, latency, UDS status. Start monitor first for history. | — | — |
 | `mt_monitor_stats` | Aggregate statistics over the monitoring window: min/max/avg for CPU, memory, threads, latency. Shows trends and sample count. | — | — |
-| `mt_autostops_list` | List balance and report auto-stops with status. Pulls a fresh AUTO_STOP subscription snapshot from Core (MTCore 0.7.24554+). The list index of each balance auto-stop is the value to pass to edit/start/stop/delete. | — | — |
+| `mt_autostops_list` | List balance and report auto-stops with their settings and status, from a fresh list sent by the core. Each kind has its own Index: pass it (with kind) to edit/start/stop/delete. | — | — |
 | `mt_autostops_baseline` | Show the core-pushed balance auto-stop baselines (MTCore 0.7.26721 removed the explicit recalculation request; baselines arrive as AutoStopOnBalanceValuesEvent on the AUTO_STOP subscription). | — | — |
 | `mt_autostops_reports` | Get report data for auto-stop algorithms. Optionally filter by algorithm IDs. | — | — |
-| `mt_autostops_add` | Create a new balance auto-stop (AutoStopOnBalanceData). Created disabled — call mt_autostops_start to activate. Sends AUTO_STOP_REQUEST(AddRequest) to Core. | `max_loss`, `confirm` | ✓ |
-| `mt_autostops_edit` | Mutate an existing balance auto-stop by its mt_autostops_list index. Only the fields you pass are updated. Sends AUTO_STOP_REQUEST(UpdateRequest). | `index`, `confirm` | ✓ |
-| `mt_autostops_start` | Enable one balance auto-stop by list index, or all if index is omitted. Sends AUTO_STOP_REQUEST(RunRequest). | `confirm` | ✓ |
-| `mt_autostops_stop` | Disable one balance auto-stop by list index, or all if index is omitted. Sends AUTO_STOP_REQUEST(StopRequest). | `confirm` | ✓ |
-| `mt_autostops_delete` | Remove a balance auto-stop filter at the given index. | `index`, `confirm` | ✓ |
+| `mt_autostops_add` | Create an auto-stop on balance or on reports, stopped (mt_autostops_start activates it). Needs at least one condition (max_loss, target_profit; reports also liquidation_loss, liquidation_count) and one action (stop, pause, panic_sell). Incomplete or unknown values are refused before anything is sent. | `confirm` | ✓ |
+| `mt_autostops_edit` | Change an auto-stop by its mt_autostops_list index. Only the fields you pass are updated. Editing an auto-stop that is pausing algos resumes them at once. | `index`, `confirm` | ✓ |
+| `mt_autostops_start` | Enable one auto-stop by list index, or every auto-stop of the kind if index is omitted. A start sets the balance baselines from the current balance. | `confirm` | ✓ |
+| `mt_autostops_stop` | Disable one auto-stop by list index, or every auto-stop of the kind if index is omitted. Algos it had paused resume at once. | `confirm` | ✓ |
+| `mt_autostops_delete` | Remove an auto-stop by its list index. Algos it had paused resume at once. | `index`, `confirm` | ✓ |
 | `mt_blacklist_list` | List current blacklist configuration: blocked markets, quote assets, and symbols. | — | — |
 | `mt_blacklist_add` | Add an item to the blacklist. type=market needs market_type only; type=quote needs market_type+quote_asset; type=symbol needs market_type+quote_asset+symbol. Requires confirm=true. | `type`, `market_type`, `confirm` | ✓ |
 | `mt_blacklist_remove` | Remove an item from the blacklist. type=market needs market_type only; type=quote needs market_type+quote_asset; type=symbol needs market_type+quote_asset+symbol. Requires confirm=true. | `type`, `market_type`, `confirm` | ✓ |

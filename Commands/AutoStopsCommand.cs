@@ -22,11 +22,13 @@ namespace MTTextClient.Commands;
 ///   autostops list              — list balance + report auto-stops with status
 ///   autostops baseline          — show core-pushed balance baselines (0.7.26721+)
 ///   autostops reports [ids]     — get report data for specific auto-stop IDs
-///   autostops add ...           — create a new balance auto-stop (disabled)
-///   autostops edit &lt;idx&gt; ...    — mutate a balance auto-stop by list index
-///   autostops start [&lt;idx&gt;]     — enable one balance auto-stop (or all)
-///   autostops stop  [&lt;idx&gt;]     — disable one balance auto-stop (or all)
-///   autostops delete &lt;idx&gt;      — remove a balance auto-stop by list index
+///   autostops add ...           — create a new auto-stop (disabled)
+///   autostops edit &lt;idx&gt; ...    — change an auto-stop by list index
+///   autostops start [&lt;idx&gt;]     — enable one auto-stop (or all of the kind)
+///   autostops stop  [&lt;idx&gt;]     — disable one auto-stop (or all of the kind)
+///   autostops delete &lt;idx&gt;      — remove an auto-stop by list index
+/// add / edit / start / stop / delete act on balance auto-stops, or on report
+/// auto-stops with --kind reports. Each kind has its own index.
 ///
 /// Supports @profile targeting.
 /// </summary>
@@ -35,7 +37,7 @@ public sealed class AutoStopsCommand : ICommand
     private readonly ConnectionManager _manager;
 
     public string Name => "autostops";
-    public string Description => "View and manage balance auto-stops (risk management)";
+    public string Description => "View and manage auto-stops on balance and on reports (risk management)";
     public string Usage => "autostops <list|baseline|reports|add|edit|start|stop|delete> [args] [@profile]";
 
     public AutoStopsCommand(ConnectionManager manager)
@@ -52,11 +54,11 @@ public sealed class AutoStopsCommand : ICommand
                 "  list       — list balance + report auto-stops with status\n" +
                 "  baseline   — show core-pushed balance baselines\n" +
                 "  reports    — get report data for auto-stop IDs\n" +
-                "  add        — create a new balance auto-stop\n" +
-                "  edit       — mutate a balance auto-stop by list index\n" +
-                "  start      — enable a balance auto-stop (or all)\n" +
-                "  stop       — disable a balance auto-stop (or all)\n" +
-                "  delete     — remove a balance auto-stop by list index");
+                "  add        — create a new auto-stop\n" +
+                "  edit       — mutate an auto-stop by list index\n" +
+                "  start      — enable an auto-stop (or all)\n" +
+                "  stop       — disable an auto-stop (or all)\n" +
+                "  delete     — remove an auto-stop by list index");
         }
 
         string? targetProfile = null;
@@ -124,7 +126,10 @@ public sealed class AutoStopsCommand : ICommand
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
         if (conn == null) return error!;
 
-        conn.ForceRefreshAutoStops();
+        if (!conn.ForceRefreshAutoStops())
+        {
+            return NoList(conn);
+        }
         IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
         IReadOnlyList<AutoStopOnReportsData> reports = conn.AutoStopStore.Reports;
 
@@ -151,7 +156,9 @@ public sealed class AutoStopsCommand : ICommand
         {
             AutoStopOnReportsData r = reports[i];
             sb.AppendLine($"  [{i}] {(r.isRunning ? "RUNNING" : "stopped")} id={r.id} name=\"{r.name ?? ""}\" " +
-                $"maxLoss={ThresholdText(r.maxLossThreshold)} tf={r.lookbackPeriod} symbols=\"{r.symbols ?? ""}\"");
+                $"maxLoss={ThresholdText(r.maxLossThreshold)} targetProfit={ThresholdText(r.targetProfitThreshold)} " +
+                $"tf={r.lookbackPeriod} markets={AutoStopSettings.From(r).Markets} symbols=\"{r.symbols ?? ""}\" " +
+                $"actions={ActionsText(r.stopEnabled, r.pauseEnabled, r.pauseDuration, r.panicSellEnabled)}");
         }
 
         // MTCore 0.7.26721 restructured AutoStopOnBalanceData: maxLoss → maxLossThreshold
@@ -186,6 +193,7 @@ public sealed class AutoStopsCommand : ICommand
                         a.pauseKeywords,
                         a.excludePauseKeywords,
                         a.pauseDuration,
+                        PanicWhitelist = PanicWhitelistOf(a),
                         a.isRunning,
                         baseLine = values?.lossBaseLine,
                         ProfitBaseLine = values?.profitBaseLine,
@@ -201,8 +209,25 @@ public sealed class AutoStopsCommand : ICommand
                         r.id,
                         r.name,
                         maxLoss = r.maxLossThreshold.toggle ? (double?)r.maxLossThreshold.value : null,
+                        TargetProfit = r.targetProfitThreshold.toggle ? (double?)r.targetProfitThreshold.value : null,
+                        LiquidationLoss = r.liquidationLossThreshold.toggle ? (double?)r.liquidationLossThreshold.value : null,
+                        LiquidationCount = r.liquidationCountThreshold.toggle ? (Int32?)r.liquidationCountThreshold.value : null,
                         TimeFrame = r.lookbackPeriod.ToString(),
+                        Markets = AutoStopSettings.From(r).Markets,
                         r.symbols,
+                        r.excludeSymbols,
+                        r.openedBy,
+                        r.excludeOpenedBy,
+                        r.excludeEmulatedTrades,
+                        r.stopEnabled,
+                        keywords = r.stopKeywords,
+                        excludeKeywords = r.excludeStopKeywords,
+                        r.pauseEnabled,
+                        r.pauseKeywords,
+                        r.excludePauseKeywords,
+                        r.pauseDuration,
+                        panicSellIfTriggered = r.panicSellEnabled,
+                        PanicWhitelist = PanicWhitelistOf(r),
                         r.isRunning,
                         ReportTotal = values?.reportTotal,
                         OrderCount = values?.orderCount,
@@ -220,7 +245,10 @@ public sealed class AutoStopsCommand : ICommand
         // (UDPClient.SendAutoStopsBaselineRequest + AUTOSTOP_BASELINE_UPDATE). The core
         // now pushes baselines itself as AutoStopOnBalanceValuesEvent on the AUTO_STOP
         // subscription, so this reports the latest pushed baselines instead.
-        conn.ForceRefreshAutoStops();
+        if (!conn.ForceRefreshAutoStops())
+        {
+            return NoList(conn);
+        }
         IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
         var sb = new StringBuilder();
         sb.AppendLine($"[{conn.Name}] AutoStops baselines (core-pushed; explicit recalculation request removed in MTCore 0.7.26721):");
@@ -247,6 +275,13 @@ public sealed class AutoStopsCommand : ICommand
                     };
                 }).ToList(),
             });
+    }
+
+    /// <summary>The panic-sell whitelist as "MARKET:symbols", or null when it is off.</summary>
+    private static string? PanicWhitelistOf(AutoStopBaseData data)
+    {
+        AutoStopSettings s = AutoStopSettings.From(data);
+        return s.PanicWhitelist ? $"{s.PanicWhitelistMarket}:{s.PanicWhitelistSymbols}" : null;
     }
 
     private static string ThresholdText(ToggleDoubleValueData threshold)
@@ -327,56 +362,63 @@ public sealed class AutoStopsCommand : ICommand
 
     private CommandResult HandleAdd(List<string> args, string? targetProfile, bool confirmed)
     {
-        if (!confirmed) return CommandResult.Fail("autostops add requires --confirm.");
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null) return error!;
-
-        var flags = ParseFlags(args);
-        if (!flags.TryGetValue("--max-loss", out string? maxLossStr) ||
-            !double.TryParse(maxLossStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double maxLoss))
+        if (!confirmed)
         {
-            return CommandResult.Fail("autostops add --max-loss <value> is required (e.g. -0.1 or 5.0).");
+            return CommandResult.Fail("autostops add requires --confirm.");
+        }
+        Dictionary<string, string> flags = ParseFlags(args);
+        if (!TakeKind(flags, out string kind, out CommandResult? kindError))
+        {
+            return kindError!;
+        }
+        AutoStopSettings? settings = AutoStopSettings.New(kind).With(flags, out string? problem);
+        if (settings == null)
+        {
+            return Refuse("add", problem!);
+        }
+        if (settings.IsRunning)
+        {
+            return Refuse("add", "a new auto-stop is always created stopped; use start afterwards.");
+        }
+        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
+        if (conn == null)
+        {
+            return error!;
+        }
+        if (!conn.ForceRefreshAutoStops())
+        {
+            return NoList(conn);
         }
 
-        // MTCore 0.7.26721 schema: the loss trigger is a toggle+value threshold and the
-        // triggered actions are explicit flags. Mirrors the native BotClient
-        // (CommandAddAutoStopOnBalance): maxLossThreshold = {toggle=true, value=-|x|},
-        // stopEnabled=true for the STOP action (the pre-26721 implicit behaviour),
-        // panicSellEnabled for the PANIC_SELL action.
-        var autostop = new AutoStopOnBalanceData
-        {
-            id = 0, // core assigns the id on add
-            name = flags.GetValueOrDefault("--name") ?? "",
-            marketType = (MarketType)ResolveMarket(flags.GetValueOrDefault("--market") ?? "FUTURES"),
-            quoteAsset = flags.GetValueOrDefault("--asset") ?? "usdt",
-            maxLossThreshold = LossThreshold(maxLoss),
-            stopEnabled = true,
-            stopKeywords = flags.GetValueOrDefault("--keywords") ?? "",
-            excludeStopKeywords = flags.ContainsKey("--exclude-keywords"),
-            pauseKeywords = "",
-            panicSellEnabled = flags.ContainsKey("--panic-sell"),
-            panicSellWhitelistSymbols = "",
-            isRunning = false,
-        };
-
-        conn.ForceRefreshAutoStops();
-        HashSet<long> beforeIds = conn.AutoStopStore.Balance.Select(a => a.id).ToHashSet();
-        conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceAddRequestData { AutoStop = autostop });
+        AutoStopBaseData asked = settings.ToData();
+        HashSet<long> beforeIds = Entries(conn, kind).Select(a => a.id).ToHashSet();
+        conn.SendAutoStopRequest(asked is AutoStopOnReportsData reports
+            ? new AutoStopOnReportsAddRequestData { AutoStop = reports }
+            : new AutoStopOnBalanceAddRequestData { AutoStop = (AutoStopOnBalanceData)asked });
 
         long? newId = null;
-        bool added = AwaitFreshBalance(conn, list => (newId = AutoStopWriteCheck.FindAdded(beforeIds, list, autostop)) != null);
-        int count = conn.AutoStopStore.Balance.Count;
+        bool added = AwaitFresh(conn, kind, list => (newId = AutoStopWriteCheck.FindAdded(beforeIds, list, asked)) != null);
+        int balanceCount = conn.AutoStopStore.Balance.Count;
+        int reportCount = conn.AutoStopStore.Reports.Count;
         if (!added)
         {
             return CommandResult.Fail(
-                $"[{conn.Name}] Balance auto-stop add sent, but a fresh auto-stop list does not show it — unconfirmed; " +
+                $"[{conn.Name}] {Label(kind)} auto-stop add sent, but a fresh auto-stop list does not show it — unconfirmed; " +
                 "re-check with `autostops list` before retrying.",
-                "unconfirmed", new { Server = conn.Name, BalanceCount = count });
+                "unconfirmed", new { Server = conn.Name, Kind = kind, BalanceCount = balanceCount, ReportCount = reportCount });
         }
         return CommandResult.Ok(
-            $"[{conn.Name}] Balance auto-stop id={newId} created (disabled — use 'autostops start' to activate). " +
-            $"Now {count} balance auto-stop(s).",
-            new { Server = conn.Name, Id = newId, BalanceCount = count });
+            $"[{conn.Name}] {Label(kind)} auto-stop id={newId} created (disabled — use 'autostops start' to activate). " +
+            $"Now {(kind == AutoStopSettings.KIND_REPORTS ? reportCount : balanceCount)} {kind} auto-stop(s).",
+            new
+            {
+                Server = conn.Name,
+                Kind = kind,
+                Id = newId,
+                Index = IndexOf(conn, kind, newId!.Value),
+                BalanceCount = balanceCount,
+                ReportCount = reportCount,
+            });
     }
 
     /// <summary>
@@ -384,12 +426,12 @@ public sealed class AutoStopsCommand : ICommand
     /// (a failed refresh never counts) or the read-back window ends. The core applies
     /// these requests without a reply; the fresh list is the only confirmation.
     /// </summary>
-    private static bool AwaitFreshBalance(CoreConnection conn, Func<IReadOnlyList<AutoStopOnBalanceData>, bool> applied)
+    private static bool AwaitFresh(CoreConnection conn, string kind, Func<IReadOnlyList<AutoStopBaseData>, bool> applied)
     {
         System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
-            if (conn.ForceRefreshAutoStops(2_000) && applied(conn.AutoStopStore.Balance))
+            if (conn.ForceRefreshAutoStops(2_000) && applied(Entries(conn, kind)))
             {
                 return true;
             }
@@ -406,139 +448,271 @@ public sealed class AutoStopsCommand : ICommand
 
     private CommandResult HandleEdit(List<string> args, string? targetProfile, bool confirmed)
     {
-        if (!confirmed) return CommandResult.Fail("autostops edit requires --confirm.");
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null) return error!;
+        if (!confirmed)
+        {
+            return CommandResult.Fail("autostops edit requires --confirm.");
+        }
         if (args.Count == 0 || !AutoStopWriteCheck.TryParseIndex(args[0], out int idx))
+        {
             return CommandResult.Fail("Usage: autostops edit <index> [flags] --confirm (index: a non-negative integer)");
+        }
+        Dictionary<string, string> flags = ParseFlags(args.GetRange(1, args.Count - 1));
+        if (!TakeKind(flags, out string kind, out CommandResult? kindError))
+        {
+            return kindError!;
+        }
+        if (flags.Count == 0)
+        {
+            return Refuse("edit", "no setting to change was given.");
+        }
+        AutoStopBaseData? current = FindByIndex(idx, kind, targetProfile, out CoreConnection? conn, out CommandResult? error);
+        if (current == null)
+        {
+            return error!;
+        }
 
-        conn.ForceRefreshAutoStops();
-        IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
-        if (idx < 0 || idx >= balance.Count)
-            return CommandResult.Fail($"Index {idx} out of range (have {balance.Count} balance auto-stop(s)).");
-        // Edit a copy: the stored entry must stay as the core last reported it, so the
-        // read-back below compares against a fresh list rather than our own change.
-        AutoStopOnBalanceData a = new AutoStopOnBalanceData(balance[idx]);
-
-        var flags = ParseFlags(args.GetRange(1, args.Count - 1));
-        if (flags.TryGetValue("--max-loss", out string? mls) && double.TryParse(mls, NumberStyles.Float, CultureInfo.InvariantCulture, out double ml))
-            a.maxLossThreshold = LossThreshold(ml);
-        if (flags.TryGetValue("--name", out string? name)) a.name = name;
-        if (flags.TryGetValue("--market", out string? mk)) a.marketType = (MarketType)ResolveMarket(mk);
-        if (flags.TryGetValue("--asset", out string? asset)) a.quoteAsset = asset;
-        if (flags.TryGetValue("--keywords", out string? kw)) a.stopKeywords = kw;
-        if (flags.ContainsKey("--exclude-keywords")) a.excludeStopKeywords = true;
-        if (flags.ContainsKey("--include-keywords")) a.excludeStopKeywords = false;
-        if (flags.ContainsKey("--panic-sell")) a.panicSellEnabled = true;
-        if (flags.ContainsKey("--no-panic-sell")) a.panicSellEnabled = false;
-        if (flags.TryGetValue("--enabled", out string? en))
-            a.isRunning = en.Equals("true", StringComparison.OrdinalIgnoreCase) || en == "1";
-
-        conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceUpdateRequestData { AutoStop = a });
-        bool applied = AwaitFreshBalance(conn, list => list.Any(x => AutoStopWriteCheck.SameSettings(a, x)));
-        if (!applied)
+        AutoStopSettings? settings = AutoStopSettings.From(current).With(flags, out string? problem);
+        if (settings == null)
+        {
+            return Refuse("edit", problem!);
+        }
+        AutoStopBaseData asked = settings.ToData();
+        conn!.SendAutoStopRequest(asked is AutoStopOnReportsData reports
+            ? new AutoStopOnReportsUpdateRequestData { AutoStop = reports }
+            : new AutoStopOnBalanceUpdateRequestData { AutoStop = (AutoStopOnBalanceData)asked });
+        if (!AwaitFresh(conn, kind, list => list.Any(x => AutoStopWriteCheck.SameSettings(asked, x))))
         {
             return CommandResult.Fail(
-                $"[{conn.Name}] Balance auto-stop id={a.id} update sent, but a fresh auto-stop list does not show the new " +
+                $"[{conn.Name}] {Label(kind)} auto-stop id={asked.id} update sent, but a fresh auto-stop list does not show the new " +
                 "settings — unconfirmed; re-check with `autostops list` before retrying.",
-                "unconfirmed", new { Server = conn.Name, Index = idx, a.id });
+                "unconfirmed", new { Server = conn.Name, Kind = kind, Index = idx, asked.id });
         }
         return CommandResult.Ok(
-            $"[{conn.Name}] Balance auto-stop id={a.id} updated.",
-            new { Server = conn.Name, Index = idx, a.id });
+            $"[{conn.Name}] {Label(kind)} auto-stop id={asked.id} updated.",
+            new { Server = conn.Name, Kind = kind, Index = idx, asked.id });
     }
 
     private CommandResult HandleSetEnabled(List<string> args, string? targetProfile, bool confirmed, bool enabled, string verb)
     {
-        if (!confirmed) return CommandResult.Fail($"autostops {verb} requires --confirm.");
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null) return error!;
-
-        conn.ForceRefreshAutoStops();
-        IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
-
-        // No index = every balance auto-stop (documented). A token that is not an index is
-        // refused: it used to fall through to "every auto-stop".
-        int? idx = null;
-        if (args.Count > 0)
+        if (!confirmed)
         {
-            if (!AutoStopWriteCheck.TryParseIndex(args[0], out int parsedIndex))
-                return CommandResult.Fail($"Usage: autostops {verb} [index] --confirm (index: a non-negative integer; got '{args[0]}')");
-            idx = parsedIndex;
+            return CommandResult.Fail($"autostops {verb} requires --confirm.");
         }
 
-        IEnumerable<AutoStopOnBalanceData> targets;
+        // No index = every auto-stop of the kind (documented). A token that is not an index is
+        // refused: it used to fall through to "every auto-stop".
+        int? idx = null;
+        List<string> rest = args;
+        if (args.Count > 0 && !args[0].StartsWith("--", StringComparison.Ordinal))
+        {
+            if (!AutoStopWriteCheck.TryParseIndex(args[0], out int parsedIndex))
+            {
+                return CommandResult.Fail($"Usage: autostops {verb} [index] --confirm (index: a non-negative integer; got '{args[0]}')");
+            }
+            idx = parsedIndex;
+            rest = args.GetRange(1, args.Count - 1);
+        }
+        if (!TakeOnlyKind(verb, rest, out string kind, out CommandResult? kindError))
+        {
+            return kindError!;
+        }
+
+        CoreConnection? conn;
+        IReadOnlyList<AutoStopBaseData> targets;
         if (idx == null)
         {
-            targets = balance;
+            conn = ResolveConnection(targetProfile, out CommandResult? error);
+            if (conn == null)
+            {
+                return error!;
+            }
+            if (!conn.ForceRefreshAutoStops())
+            {
+                return NoList(conn);
+            }
+            targets = Entries(conn, kind);
         }
         else
         {
-            if (idx.Value < 0 || idx.Value >= balance.Count)
-                return CommandResult.Fail($"Index {idx} out of range (have {balance.Count} balance auto-stop(s)).");
-            targets = new[] { balance[idx.Value] };
+            AutoStopBaseData? one = FindByIndex(idx.Value, kind, targetProfile, out conn, out CommandResult? error);
+            if (one == null)
+            {
+                return error!;
+            }
+            targets = new[] { one };
         }
 
-        int count = 0;
-        List<long> ids = new List<long>();
-        foreach (AutoStopOnBalanceData a in targets)
+        List<long> ids = targets.Select(a => a.id).ToList();
+        foreach (AutoStopBaseData a in targets)
         {
-            AutoStopRequestData req = enabled
-                ? new AutoStopOnBalanceRunRequestData { AutoStop = a }
-                : new AutoStopOnBalanceStopRequestData { AutoStop = a };
-            conn.SendAutoStopBalanceRequest(req);
-            ids.Add(a.id);
-            count++;
+            conn!.SendAutoStopRequest(ToggleRequest(a, enabled));
         }
         string state = enabled ? "STARTED" : "STOPPED";
-        if (count > 0 && !AwaitFreshBalance(conn, list => AutoStopWriteCheck.AllInState(list, ids, enabled)))
+        if (ids.Count > 0 && !AwaitFresh(conn!, kind, list => AutoStopWriteCheck.AllInState(list, ids, enabled)))
         {
             return CommandResult.Fail(
-                $"[{conn.Name}] {count} balance auto-stop(s) {verb} sent, but a fresh auto-stop list does not show them " +
+                $"[{conn!.Name}] {ids.Count} {kind} auto-stop(s) {verb} sent, but a fresh auto-stop list does not show them " +
                 $"{state} — unconfirmed; re-check with `autostops list` before retrying.",
-                "unconfirmed", new { Server = conn.Name, Enabled = enabled, Count = count, Ids = ids });
+                "unconfirmed", new { Server = conn.Name, Kind = kind, Enabled = enabled, ids.Count, Ids = ids });
         }
         return CommandResult.Ok(
-            $"[{conn.Name}] {count} balance auto-stop(s) {state}.",
-            new { Server = conn.Name, Enabled = enabled, Count = count, Ids = ids });
+            $"[{conn!.Name}] {ids.Count} {kind} auto-stop(s) {state}.",
+            new { Server = conn.Name, Kind = kind, Enabled = enabled, ids.Count, Ids = ids });
+    }
+
+    private static AutoStopRequestData ToggleRequest(AutoStopBaseData a, bool enabled)
+    {
+        if (a is AutoStopOnReportsData reports)
+        {
+            return enabled
+                ? new AutoStopOnReportsRunRequestData { AutoStop = reports }
+                : new AutoStopOnReportsStopRequestData { AutoStop = reports };
+        }
+        AutoStopOnBalanceData balance = (AutoStopOnBalanceData)a;
+        return enabled
+            ? new AutoStopOnBalanceRunRequestData { AutoStop = balance }
+            : new AutoStopOnBalanceStopRequestData { AutoStop = balance };
     }
 
     private CommandResult HandleDelete(List<string> args, string? targetProfile, bool confirmed)
     {
-        if (!confirmed) return CommandResult.Fail("autostops delete requires --confirm.");
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null) return error!;
+        if (!confirmed)
+        {
+            return CommandResult.Fail("autostops delete requires --confirm.");
+        }
         if (args.Count == 0 || !AutoStopWriteCheck.TryParseIndex(args[0], out int idx))
+        {
             return CommandResult.Fail("Usage: autostops delete <index> --confirm (index: a non-negative integer)");
+        }
+        if (!TakeOnlyKind("delete", args.GetRange(1, args.Count - 1), out string kind, out CommandResult? kindError))
+        {
+            return kindError!;
+        }
+        AutoStopBaseData? a = FindByIndex(idx, kind, targetProfile, out CoreConnection? conn, out CommandResult? error);
+        if (a == null)
+        {
+            return error!;
+        }
 
-        conn.ForceRefreshAutoStops();
-        IReadOnlyList<AutoStopOnBalanceData> balance = conn.AutoStopStore.Balance;
-        if (idx < 0 || idx >= balance.Count)
-            return CommandResult.Fail($"Index {idx} out of range (have {balance.Count} balance auto-stop(s)).");
-        AutoStopOnBalanceData a = balance[idx];
-
-        conn.SendAutoStopBalanceRequest(new AutoStopOnBalanceRemoveRequestData { AutoStop = a });
-        if (!AwaitFreshBalance(conn, list => list.All(x => x.id != a.id)))
+        conn!.SendAutoStopRequest(a is AutoStopOnReportsData reports
+            ? new AutoStopOnReportsRemoveRequestData { AutoStop = reports }
+            : new AutoStopOnBalanceRemoveRequestData { AutoStop = (AutoStopOnBalanceData)a });
+        bool gone = AwaitFresh(conn, kind, list => list.All(x => x.id != a.id));
+        int balanceCount = conn.AutoStopStore.Balance.Count;
+        int reportCount = conn.AutoStopStore.Reports.Count;
+        if (!gone)
         {
             return CommandResult.Fail(
-                $"[{conn.Name}] Balance auto-stop id={a.id} delete sent, but it is still in a fresh auto-stop list — " +
+                $"[{conn.Name}] {Label(kind)} auto-stop id={a.id} delete sent, but it is still in a fresh auto-stop list — " +
                 "unconfirmed; re-check with `autostops list` before retrying.",
-                "unconfirmed", new { Server = conn.Name, a.id, BalanceCount = conn.AutoStopStore.Balance.Count });
+                "unconfirmed", new { Server = conn.Name, Kind = kind, a.id, BalanceCount = balanceCount, ReportCount = reportCount });
         }
         return CommandResult.Ok(
-            $"[{conn.Name}] Balance auto-stop id={a.id} deleted (remaining: {conn.AutoStopStore.Balance.Count}).",
-            new { Server = conn.Name, RemovedId = a.id, BalanceCount = conn.AutoStopStore.Balance.Count });
+            $"[{conn.Name}] {Label(kind)} auto-stop id={a.id} deleted " +
+            $"(remaining: {(kind == AutoStopSettings.KIND_REPORTS ? reportCount : balanceCount)}).",
+            new { Server = conn.Name, Kind = kind, RemovedId = a.id, BalanceCount = balanceCount, ReportCount = reportCount });
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
-    private static Dictionary<string, string> ParseFlags(List<string> args)
+    private static IReadOnlyList<AutoStopBaseData> Entries(CoreConnection conn, string kind)
     {
-        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        return kind == AutoStopSettings.KIND_REPORTS ? conn.AutoStopStore.Reports : conn.AutoStopStore.Balance;
+    }
+
+    private static int IndexOf(CoreConnection conn, string kind, long id)
+    {
+        return Entries(conn, kind).ToList().FindIndex(a => a.id == id);
+    }
+
+    private static string Label(string kind) => kind == AutoStopSettings.KIND_REPORTS ? "Report" : "Balance";
+
+    private static CommandResult Refuse(string verb, string problem)
+    {
+        return CommandResult.Fail($"autostops {verb}: {problem} Nothing was sent.", "invalid_request");
+    }
+
+    /// <summary>An index is a position in the list, so without a fresh list it could name another auto-stop.</summary>
+    private static CommandResult NoList(CoreConnection conn)
+    {
+        return CommandResult.Fail(
+            $"[{conn.Name}] The core did not send its auto-stop list in time — the auto-stops are unknown. Nothing was sent; try again.",
+            "unconfirmed", new { Server = conn.Name });
+    }
+
+    private AutoStopBaseData? FindByIndex(int idx, string kind, string? targetProfile, out CoreConnection? conn, out CommandResult? error)
+    {
+        conn = ResolveConnection(targetProfile, out error);
+        if (conn == null)
+        {
+            return null;
+        }
+        if (!conn.ForceRefreshAutoStops())
+        {
+            error = NoList(conn);
+            return null;
+        }
+        IReadOnlyList<AutoStopBaseData> entries = Entries(conn, kind);
+        if (idx >= entries.Count)
+        {
+            error = CommandResult.Fail($"Index {idx} out of range (have {entries.Count} {kind} auto-stop(s)).");
+            return null;
+        }
+        return entries[idx];
+    }
+
+    private static bool TakeKind(Dictionary<string, string> flags, out string kind, out CommandResult? error)
+    {
+        error = null;
+        kind = AutoStopSettings.KIND_BALANCE;
+        if (!flags.Remove("--kind", out string? text))
+        {
+            return true;
+        }
+        kind = text.Trim().ToLowerInvariant();
+        if (kind is AutoStopSettings.KIND_BALANCE or AutoStopSettings.KIND_REPORTS)
+        {
+            return true;
+        }
+        error = CommandResult.Fail($"autostops: kind must be 'balance' or 'reports' (got '{text}'). Nothing was sent.", "invalid_request");
+        return false;
+    }
+
+    /// <summary>start / stop / delete take a kind and nothing else.</summary>
+    private static bool TakeOnlyKind(string verb, List<string> args, out string kind, out CommandResult? error)
+    {
+        Dictionary<string, string> flags = ParseFlags(args);
+        if (!TakeKind(flags, out kind, out error))
+        {
+            return false;
+        }
+        if (flags.Count > 0)
+        {
+            error = Refuse(verb, $"unknown option {flags.Keys.First()}.");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// "--flag value", "--flag" (true) or "--flag=value". The MCP server sends the last form with
+    /// <see cref="EscapeValue"/>, so a value with spaces or an empty one arrives whole.
+    /// </summary>
+    public static Dictionary<string, string> ParseFlags(List<string> args)
+    {
+        Dictionary<string, string> d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < args.Count; i++)
         {
-            if (!args[i].StartsWith("--")) continue;
-            if (i + 1 < args.Count && !args[i + 1].StartsWith("--"))
+            if (!args[i].StartsWith("--", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            int eq = args[i].IndexOf('=');
+            if (eq > 0)
+            {
+                d[args[i][..eq]] = Uri.UnescapeDataString(args[i][(eq + 1)..]);
+            }
+            else if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 d[args[i]] = args[i + 1];
                 i++;
@@ -551,11 +725,10 @@ public sealed class AutoStopsCommand : ICommand
         return d;
     }
 
-    private static int ResolveMarket(string s)
+    /// <summary>Percent-encode what the command-line splitter would break on; plain values stay readable.</summary>
+    public static string EscapeValue(string value)
     {
-        if (Enum.TryParse<MarketType>(s, ignoreCase: true, out var mt) && Enum.IsDefined(typeof(MarketType), mt))
-            return (int)mt;
-        return (int)MarketType.FUTURES;
+        return value.All(c => char.IsAsciiLetterOrDigit(c) || "-_.,:()<>".Contains(c)) ? value : Uri.EscapeDataString(value);
     }
 
     private static string MarketName(int v)

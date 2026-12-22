@@ -9,6 +9,16 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Auto-stops: every option, and auto-stops on reports
+
+The client could create only a max-loss auto-stop on balance with the Stop action. Live 2026-12-22 (binance / bybit / okx servers), both kinds:
+- `mt_autostops_add` / `edit` set the target profit, the pause action (length, keywords), panic sell with a symbol whitelist, and `stop=false` for pause-only or panic-only. `max_loss` is no longer required when another condition is given; `off` removes a condition on edit.
+- `kind=reports` creates and manages auto-stops on reports: period, markets, symbols, opened-by, emulated trades, liquidation loss and count. `start` / `stop` / `delete` take `kind` too; without it they act on balance auto-stops, as before.
+- `mt_autostops_list` shows all settings of both kinds.
+- Nothing is dropped silently any more: a name or keyword with a space and an unknown market used to disappear and the write went on without them. A bad value, an incomplete auto-stop or a threshold of 0 (it would trigger at once) is `invalid_request` and nothing is sent.
+- `panic_sell=false`, `exclude_keywords=false` and an empty `keywords` now take effect on edit.
+- An index is resolved only on a fresh full list. When the core sends none, the call is `unconfirmed` instead of using the previous list or showing 0 auto-stops.
+
 ### Triggers: real records, and start / stop / delete by id
 
 `mt_triggers_list` showed only the class name of each push (`MTShared.Network.TriggerRequestData`), so no trigger id was visible and nothing could be started, stopped or deleted. The core sends its complete lists on the subscription (live 2026-12-22, binance / bybit / okx servers):

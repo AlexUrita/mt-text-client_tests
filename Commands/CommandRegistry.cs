@@ -95,7 +95,8 @@ public sealed class CommandRegistry
     /// where the McpServer interpolates JSON dataJson values verbatim into
     /// a REPL command line.
     /// </summary>
-    private static string[] ParseCommandLine(string input)
+    /// <summary>Split one command line into arguments. Public for tests.</summary>
+    public static string[] ParseCommandLine(string input)
     {
         var parts = new List<string>();
         var current = new System.Text.StringBuilder();

@@ -1761,13 +1761,14 @@ public sealed class CoreConnection : IDisposable
     /// subscribe: take the AutoStopListEvent snapshot, feed it into
     /// AutoStopStore, then unsubscribe. Mirrors ForceRefreshTPSL. Replaces the
     /// pre-24554 profile-settings-blob read for balance auto-stops. Returns true
-    /// if at least one AUTO_STOP event arrived.</summary>
+    /// only when the full list (AutoStopListEvent) arrived. The wait handle is not
+    /// disposed: a late push may still set it.</summary>
     public bool ForceRefreshAutoStops(int timeoutMs = 5_000)
     {
         if (_udpClient == null) { return false; }
         int subId = -1;
         var done = new System.Threading.ManualResetEventSlim(false);
-        int eventsReceived = 0;
+        int listsReceived = 0;
         try
         {
             subId = _udpClient.SendAutoStopSubscribe(
@@ -1775,8 +1776,13 @@ public sealed class CoreConnection : IDisposable
                 (AutoStopEventData data) =>
                 {
                     AutoStopStore.ProcessEvent(data);
-                    System.Threading.Interlocked.Increment(ref eventsReceived);
-                    done.Set();
+                    if (data is AutoStopListEvent)
+                    {
+                        // Only the full list counts: a running auto-stop also pushes values and
+                        // updates, and one of those first would pass a stale list off as fresh.
+                        System.Threading.Interlocked.Increment(ref listsReceived);
+                        done.Set();
+                    }
                 },
                 -1);
             if (done.Wait(timeoutMs))
@@ -1784,7 +1790,7 @@ public sealed class CoreConnection : IDisposable
                 // Grace window for any incremental events trailing the snapshot.
                 System.Threading.Thread.Sleep(300);
             }
-            return eventsReceived > 0;
+            return listsReceived > 0;
         }
         finally
         {
@@ -1793,14 +1799,13 @@ public sealed class CoreConnection : IDisposable
                 try { _udpClient.SendAutoStopUnsubscribe(ref subId, Profile.Exchange); }
                 catch { /* best-effort */ }
             }
-            done.Dispose();
         }
     }
 
-    /// <summary>Send a balance auto-stop request (Add/Update/Run/Stop/Remove) to
+    /// <summary>Send an auto-stop request (Add/Update/Run/Stop/Remove, on balance or on reports) to
     /// Core over the AUTO_STOP_REQUEST channel. Fire-and-forget on the wire; the
     /// resulting state is confirmed by a subsequent ForceRefreshAutoStops().</summary>
-    public void SendAutoStopBalanceRequest(AutoStopRequestData request)
+    public void SendAutoStopRequest(AutoStopRequestData request)
     {
         request.exchangeType = Profile.Exchange;
         _udpClient?.SendAutoStopRequest(request);

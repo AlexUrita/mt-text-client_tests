@@ -7,7 +7,7 @@ using MTShared.Network;
 namespace MTTextClient.Commands;
 
 /// <summary>
-/// Index parsing and read-back checks for balance auto-stop writes.
+/// Index parsing and read-back checks for auto-stop writes.
 ///
 /// Live 2026-12-21 (all 3 servers): the MCP lowering turned a non-numeric index into 0
 /// for edit / delete and into "every auto-stop" for start / stop, and every write
@@ -26,31 +26,19 @@ public static class AutoStopWriteCheck
     }
 
     /// <summary>True when <paramref name="actual"/> carries every setting the write asked for.</summary>
-    public static bool SameSettings(AutoStopOnBalanceData expected, AutoStopOnBalanceData actual)
+    public static bool SameSettings(AutoStopBaseData expected, AutoStopBaseData actual)
     {
-        return expected.id == actual.id
-            && SameText(expected.name, actual.name)
-            && expected.marketType == actual.marketType
-            && string.Equals(expected.quoteAsset ?? "", actual.quoteAsset ?? "", StringComparison.OrdinalIgnoreCase)
-            && SameText(expected.stopKeywords, actual.stopKeywords)
-            && expected.excludeStopKeywords == actual.excludeStopKeywords
-            && expected.panicSellEnabled == actual.panicSellEnabled
-            && expected.isRunning == actual.isRunning
-            && SameThreshold(expected.maxLossThreshold, actual.maxLossThreshold);
+        return AutoStopSettings.From(expected) == AutoStopSettings.From(actual);
     }
 
     /// <summary>The id of an entry that was not there before and matches the added settings, or null.</summary>
-    public static long? FindAdded(IReadOnlyCollection<long> beforeIds, IEnumerable<AutoStopOnBalanceData> after,
-        AutoStopOnBalanceData expected)
+    public static long? FindAdded(IReadOnlyCollection<long> beforeIds, IEnumerable<AutoStopBaseData> after,
+        AutoStopBaseData expected)
     {
-        foreach (AutoStopOnBalanceData a in after)
+        AutoStopSettings asked = AutoStopSettings.From(expected);
+        foreach (AutoStopBaseData a in after)
         {
-            if (beforeIds.Contains(a.id))
-            {
-                continue;
-            }
-            AutoStopOnBalanceData probe = new AutoStopOnBalanceData(expected) { id = a.id };
-            if (SameSettings(probe, a))
+            if (!beforeIds.Contains(a.id) && AutoStopSettings.From(a) == asked with { Id = a.id })
             {
                 return a.id;
             }
@@ -59,16 +47,9 @@ public static class AutoStopWriteCheck
     }
 
     /// <summary>True when every id in <paramref name="ids"/> is present with isRunning == <paramref name="running"/>.</summary>
-    public static bool AllInState(IEnumerable<AutoStopOnBalanceData> after, IReadOnlyCollection<long> ids, bool running)
+    public static bool AllInState(IEnumerable<AutoStopBaseData> after, IReadOnlyCollection<long> ids, bool running)
     {
-        Dictionary<long, AutoStopOnBalanceData> byId = after.ToDictionary(a => a.id);
-        return ids.All(id => byId.TryGetValue(id, out AutoStopOnBalanceData? a) && a.isRunning == running);
-    }
-
-    private static bool SameText(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.Ordinal);
-
-    private static bool SameThreshold(ToggleDoubleValueData a, ToggleDoubleValueData b)
-    {
-        return a.toggle == b.toggle && Math.Abs(a.value - b.value) < 1e-9;
+        Dictionary<long, AutoStopBaseData> byId = after.ToDictionary(a => a.id);
+        return ids.All(id => byId.TryGetValue(id, out AutoStopBaseData? a) && a.isRunning == running);
     }
 }

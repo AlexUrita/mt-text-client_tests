@@ -158,7 +158,7 @@
   "mt_autostops_list": "autostops list @<profile>",
   "mt_autostops_baseline": "autostops baseline @<profile>",
   "mt_autostops_reports": "autostops reports <ids> @<profile>",
-  "mt_autostops_add": "autostops add --max-loss <max_loss> --name <name> --asset <asset> --keywords <keywords> --exclude-keywords --panic-sell @<profile> --confirm",
+  "mt_autostops_add": "autostops add --kind=<kind> --max-loss=<max_loss> --target-profit=<target_profit> --name=<name> --market=<market> --asset=<asset> --stop=True --keywords=<keywords> --exclude-keywords=True --pause=True --pause-seconds=<pause_seconds> --pause-keywords=<pause_keywords> --exclude-pause-keywords=True --panic-sell=True --panic-whitelist=<panic_whitelist> --panic-whitelist-market=<panic_whitelist_market> --markets=<markets> --lookback=<lookback> --symbols=<symbols> --exclude-symbols=True --opened-by=<opened_by> --exclude-opened-by=True --exclude-emulated=True --liquidation-loss=<liquidation_loss> --liquidation-count=<liquidation_count> @<profile> --confirm",
   "mt_autostops_edit": "<unmapped>",
   "mt_autostops_start": "<unmapped>",
   "mt_autostops_stop": "<unmapped>",

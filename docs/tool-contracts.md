@@ -37,11 +37,11 @@ Confirmation is a dispatcher-level gate, not a per-tool convention: adding a too
 | `mt_algos_paste_from_clipboard` | Algorithms | Read the clipboard JSON, run cross-exchange pre-flight, and paste the algorithm onto the destination profile. Without confirm=true, returns a DRY RUN preview listing every detected edge case (symbol mismatch, market change, duplicate, blacklist conflict). override_symbol / override_market let the caller force the paste past a known mismatch. Schema-version-mismatched payloads are REJECTED before any wire call. |
 | `mt_algos_start_all` | Algorithms | Start all algorithms (requires confirm=true). Bulk operation: starts every algo on the target server. |
 | `mt_algos_stop_all` | Algorithms | Stop all algorithms (requires confirm=true). Bulk operation: stops every running algo on the target server. |
-| `mt_autostops_add` | Auto-stops | Create a new balance auto-stop (AutoStopOnBalanceData). Created disabled — call mt_autostops_start to activate. Sends AUTO_STOP_REQUEST(AddRequest) to Core. |
-| `mt_autostops_delete` | Auto-stops | Remove a balance auto-stop filter at the given index. |
-| `mt_autostops_edit` | Auto-stops | Mutate an existing balance auto-stop by its mt_autostops_list index. Only the fields you pass are updated. Sends AUTO_STOP_REQUEST(UpdateRequest). |
-| `mt_autostops_start` | Auto-stops | Enable one balance auto-stop by list index, or all if index is omitted. Sends AUTO_STOP_REQUEST(RunRequest). |
-| `mt_autostops_stop` | Auto-stops | Disable one balance auto-stop by list index, or all if index is omitted. Sends AUTO_STOP_REQUEST(StopRequest). |
+| `mt_autostops_add` | Auto-stops | Create an auto-stop on balance or on reports (kind), stopped. Needs at least one condition and one action; incomplete or unknown values are refused before anything is sent. |
+| `mt_autostops_delete` | Auto-stops | Remove an auto-stop by its list index within the kind. Algos it had paused resume at once. |
+| `mt_autostops_edit` | Auto-stops | Change an auto-stop by its list index within the kind. Only the fields you pass are updated. |
+| `mt_autostops_start` | Auto-stops | Enable one auto-stop by list index, or every auto-stop of the kind (default balance) if index is omitted. |
+| `mt_autostops_stop` | Auto-stops | Disable one auto-stop by list index, or every auto-stop of the kind (default balance) if index is omitted. |
 | `mt_blacklist_add` | Blacklist | Add an item to the blacklist. type=market needs market_type only; type=quote needs market_type+quote_asset; type=symbol needs market_type+quote_asset+symbol. Requires confirm=true. |
 | `mt_blacklist_remove` | Blacklist | Remove an item from the blacklist. type=market needs market_type only; type=quote needs market_type+quote_asset; type=symbol needs market_type+quote_asset+symbol. Requires confirm=true. |
 | `mt_core_advanced_restart` | Core administration | Composite restart that combines update behaviour with cache-clearing in one cycle. Mirrors vendor BotClient's CommandAdvancedRestart (single CORE_ADVANCED_RESTART payload carrying a CoreServiceCommand HashSet). Use when a feed wedge AND archive staleness need to be cleared in one operator action — saves two separate restart cycles. Requires --confirm. |

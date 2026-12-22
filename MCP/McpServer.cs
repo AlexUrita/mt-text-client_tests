@@ -2465,76 +2465,60 @@ public sealed class McpServer
         return count != null ? $" --count {count}" : "";
     }
 
-    // ── AutoStops balance-filter helpers ──
+    // ── AutoStops helpers ──
+
+    /// <summary>
+    /// Lower every given auto-stop argument to "--flag=value". Nothing is dropped here: a name with
+    /// a space or an unknown market used to disappear silently, and the write went on without it.
+    /// AutoStopSettings refuses what it cannot use.
+    /// </summary>
+    private static string AutoStopOptions(JObject arguments)
+    {
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        foreach (JProperty p in arguments.Properties())
+        {
+            if (p.Name is "index" or "profile" or "confirm" || p.Value.Type == JTokenType.Null)
+            {
+                continue;
+            }
+            string text = p.Value is JValue v
+                ? Convert.ToString(v.Value, System.Globalization.CultureInfo.InvariantCulture) ?? ""
+                : p.Value.ToString(Newtonsoft.Json.Formatting.None);
+            sb.Append($" --{p.Name.Replace('_', '-')}={Commands.AutoStopsCommand.EscapeValue(text)}");
+        }
+        return sb.ToString();
+    }
 
     private static string BuildAutoStopAddCommand(JObject arguments, string profileSuffix, string confirm)
     {
-        var parts = new List<string> { "autostops add" };
-        AppendFlag(parts, "--max-loss", arguments["max_loss"]?.Value<string>());
-        AppendFlag(parts, "--name", arguments["name"]?.Value<string>(), allowSpaces: false);
-        AppendFlagSanitised(parts, "--market", arguments["market"]?.Value<string>(), AutoStopMarkets);
-        AppendFlag(parts, "--asset", arguments["asset"]?.Value<string>(), allowSpaces: false);
-        AppendFlag(parts, "--keywords", arguments["keywords"]?.Value<string>(), allowSpaces: false);
-        if (arguments["exclude_keywords"]?.Value<bool>() == true) parts.Add("--exclude-keywords");
-        if (arguments["panic_sell"]?.Value<bool>() == true) parts.Add("--panic-sell");
-        return string.Join(" ", parts) + profileSuffix + confirm;
+        return $"autostops add{AutoStopOptions(arguments)}{profileSuffix}{confirm}";
     }
 
     private static string? BuildAutoStopEditCommand(JObject arguments, string profileSuffix, string confirm)
     {
-        var parts = new List<string> { "autostops edit" };
         string idx = arguments["index"]?.Value<string>() ?? "";
         if (!Commands.AutoStopWriteCheck.TryParseIndex(idx, out _)) return null;   // ValidateAutoStopIndex refuses it first
-        parts.Add(idx);
-        AppendFlag(parts, "--max-loss", arguments["max_loss"]?.Value<string>());
-        AppendFlag(parts, "--name", arguments["name"]?.Value<string>(), allowSpaces: false);
-        AppendFlagSanitised(parts, "--market", arguments["market"]?.Value<string>(), AutoStopMarkets);
-        AppendFlag(parts, "--asset", arguments["asset"]?.Value<string>(), allowSpaces: false);
-        AppendFlag(parts, "--keywords", arguments["keywords"]?.Value<string>(), allowSpaces: false);
-        if (arguments["exclude_keywords"]?.Value<bool>() == true) parts.Add("--exclude-keywords");
-        if (arguments["include_keywords"]?.Value<bool>() == true) parts.Add("--include-keywords");
-        if (arguments["panic_sell"]?.Value<bool>() == true) parts.Add("--panic-sell");
-        if (arguments["no_panic_sell"]?.Value<bool>() == true) parts.Add("--no-panic-sell");
-        if (arguments["enabled"] is JValue enVal && enVal.Type == JTokenType.Boolean)
-            parts.Add($"--enabled {enVal.Value<bool>().ToString().ToLowerInvariant()}");
-        return string.Join(" ", parts) + profileSuffix + confirm;
+        return $"autostops edit {idx}{AutoStopOptions(arguments)}{profileSuffix}{confirm}";
     }
 
     private static string? BuildAutoStopToggleCommand(string verb, JObject arguments, string profileSuffix, string confirm)
     {
-        // Omitted / empty index = every auto-stop (documented). Anything else must be an
-        // index: a bad one used to be dropped here, turning the call into "all".
+        // Omitted / empty index = every auto-stop of the kind (documented). Anything else must be
+        // an index: a bad one used to be dropped here, turning the call into "all".
         string idx = arguments["index"]?.Value<string>() ?? "";
         if (idx.Length == 0)
         {
-            return $"autostops {verb}{profileSuffix}{confirm}";
+            return $"autostops {verb}{AutoStopOptions(arguments)}{profileSuffix}{confirm}";
         }
         if (!Commands.AutoStopWriteCheck.TryParseIndex(idx, out _)) return null;   // ValidateAutoStopIndex refuses it first
-        return $"autostops {verb} {idx}{profileSuffix}{confirm}";
+        return $"autostops {verb} {idx}{AutoStopOptions(arguments)}{profileSuffix}{confirm}";
     }
 
     private static string? BuildAutoStopDeleteCommand(JObject arguments, string profileSuffix, string confirm)
     {
         string idx = arguments["index"]?.Value<string>() ?? "";
         if (!Commands.AutoStopWriteCheck.TryParseIndex(idx, out _)) return null;   // ValidateAutoStopIndex refuses it first
-        return $"autostops delete {idx}{profileSuffix}{confirm}";
-    }
-
-    private static readonly HashSet<string> AutoStopMarkets = new(StringComparer.OrdinalIgnoreCase)
-        { "SPOT", "MARGIN", "FUTURES", "DELIVERY" };
-
-    private static void AppendFlag(List<string> parts, string flag, string? value, bool allowSpaces = false)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        if (!allowSpaces && value.Contains(' ')) return;
-        parts.Add($"{flag} {value}");
-    }
-
-    private static void AppendFlagSanitised(List<string> parts, string flag, string? value, HashSet<string> allowed)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        if (!allowed.Contains(value)) return;
-        parts.Add($"{flag} {value}");
+        return $"autostops delete {idx}{AutoStopOptions(arguments)}{profileSuffix}{confirm}";
     }
 
     // Funding rate + leverage info builders.
