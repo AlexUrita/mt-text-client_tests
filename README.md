@@ -1157,13 +1157,13 @@ MIT — see [LICENSE](LICENSE).
 | `mt_livemarkets_list` | List live market metrics data. | — | — |
 | `mt_livemarkets_subscribe` | Subscribe to live market metrics streaming. | — | — |
 | `mt_livemarkets_unsubscribe` | Unsubscribe from live market metrics. | — | — |
-| `mt_autobuy_list` | List AutoBuy (DCA/recurring buy) events. | — | — |
+| `mt_autobuy_list` | List the AutoBuys (recurring buys) saved on the core (fresh list): id, name, assets, amounts, running state, plus recent events. | — | — |
 | `mt_autobuy_subscribe` | Subscribe to AutoBuy events. | — | — |
 | `mt_autobuy_unsubscribe` | Unsubscribe from AutoBuy events. | — | — |
-| `mt_autobuy_save` | Save/create an AutoBuy configuration. | `data` | — |
-| `mt_autobuy_delete` | Delete an AutoBuy configuration. | `data` | — |
-| `mt_autobuy_start` | Start an AutoBuy configuration. | `data` | — |
-| `mt_autobuy_stop` | Stop an AutoBuy configuration. | `data` | — |
+| `mt_autobuy_save` | Create or update an AutoBuy. Saved stopped unless isRunning is true (a running AutoBuy places real buys). Returns the core's id in data.Ids. | `data` | — |
+| `mt_autobuy_delete` | Delete AutoBuys by id. | `data` | — |
+| `mt_autobuy_start` | Start AutoBuys by id. A running AutoBuy places real buys. | `data` | — |
+| `mt_autobuy_stop` | Stop AutoBuys by id. | `data` | — |
 | `mt_autobuy_refresh_pairs` | Refresh AutoBuy asset pair lists. | — | — |
 | `mt_graphtool_list` | List graph tool (chart drawing) events. | — | — |
 | `mt_graphtool_subscribe` | Subscribe to graph tool events. | — | — |

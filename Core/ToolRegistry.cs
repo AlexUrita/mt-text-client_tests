@@ -1288,8 +1288,8 @@ public static class ToolRegistry
 
         // AutoBuy
         yield return Tool("mt_autobuy_list",
-            "List AutoBuy (DCA/recurring buy) events.",
-            Prop("count", "integer", "Number of recent entries"),
+            "List the AutoBuys (recurring buys) saved on the core (fresh list): id, name, assets, amounts, running state, plus recent events.",
+            Prop("count", "integer", "Number of recent events to include"),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autobuy_subscribe",
             "Subscribe to AutoBuy events.",
@@ -1298,20 +1298,20 @@ public static class ToolRegistry
             "Unsubscribe from AutoBuy events.",
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autobuy_save",
-            "Save/create an AutoBuy configuration.",
-            Prop("data", "string", "AutoBuy config JSON data", true),
+            "Create or update an AutoBuy. Saved stopped unless isRunning is true (a running AutoBuy places real buys). Returns the core's id in data.Ids.",
+            Prop("data", "string", "AutoBuy JSON (one object or a list): name, marketType, buyAsset, paymentAsset, buyAmount, minimumBalance (minimum balance of the BOUGHT asset: a high value makes it buy), checkIntervalMs (>= 15000); id only to update", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autobuy_delete",
-            "Delete an AutoBuy configuration.",
-            Prop("data", "string", "AutoBuy ID JSON data", true),
+            "Delete AutoBuys by id.",
+            Prop("data", "string", "AutoBuy id(s) from mt_autobuy_list, e.g. 123 or 123,456", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autobuy_start",
-            "Start an AutoBuy configuration.",
-            Prop("data", "string", "AutoBuy ID JSON data", true),
+            "Start AutoBuys by id. A running AutoBuy places real buys.",
+            Prop("data", "string", "AutoBuy id(s) from mt_autobuy_list, e.g. 123 or 123,456", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autobuy_stop",
-            "Stop an AutoBuy configuration.",
-            Prop("data", "string", "AutoBuy ID JSON data", true),
+            "Stop AutoBuys by id.",
+            Prop("data", "string", "AutoBuy id(s) from mt_autobuy_list, e.g. 123 or 123,456", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autobuy_refresh_pairs",
             "Refresh AutoBuy asset pair lists.",

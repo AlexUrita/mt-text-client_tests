@@ -29,6 +29,16 @@ The import looked for each new folder's server-assigned id once after a fixed 30
 
 STOP_ALL replied "accepted (async)" for every missing ack, including when nothing left the client: no connection, the circuit breaker open after repeated timeouts, or the rate limiter refusing (PR #69 review point 2). An emergency stop-all could therefore report success without reaching the core. The awaited-request gate (`CoreConnection.AdmitRequest`) now reports a `RequestSendState`, and START_ALL / STOP_ALL without a reply return `Fail(..., "not_sent")` with the reason when nothing was sent; a sent STOP_ALL without an ack is still "accepted (async)", a sent START_ALL still `unconfirmed`.
 
+### AutoBuy: real records, and start / stop / delete by id
+
+`mt_autobuy_list` showed only the class name of each event (`AutoBuyResultSubscribedData`), so no AutoBuy id was visible and nothing could be started, stopped or deleted. The core sends the complete list on subscribe (live 2026-12-22, binance / bybit / okx servers):
+- `mt_autobuy_list` fetches a fresh list and returns every record with its id in `data.AutoBuys`, plus the number of asset pairs per market. No list in time is `unconfirmed`, never "0 AutoBuys".
+- `mt_autobuy_start` / `stop` / `delete` take ids (`123` or `123,456`; `{"autoBuyIds":[...]}` still works). `applyToAll` is refused: it would act on every AutoBuy on the account.
+- `mt_autobuy_save` takes one AutoBuy, a list or `{"autoBuys":[...]}`, and refuses a missing name, market, asset or amount, or an interval under 15 s, before anything is sent. `minimumBalance` is the minimum balance of the asset being BOUGHT.
+- Writes are judged by the core's success flag and a fresh list; `data.Ids` holds the ids.
+- Unsubscribe works: the subscription used request id 0, for which it was never sent, and a later subscribe then delivered nothing.
+- `count` is honoured (the `--count N` form was ignored).
+
 ### Vendor re-pin: MTShared 0.7.26899 → 0.7.26951
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26951** on all five RIDs. The source is the `BotClient/lib/MTShared.dll` of the 726951 linux-arm64 archive (no Windows installer for this build yet); the x64 RIDs are the same IL with the PE Machine set to x64 by `scripts/patch_mtshared_arm64.py` (the recipe reproduces the 26899 win-x64 hash from the 26899 arm64 DLL exactly). No wire change: the reflector diff is one new default interface method, `IExchangeUtils.ResolveBalanceMarketType` (Bybit / OKX return SPOT), and the decompiled-source diff adds only that, a `(deleted)` suffix trim in `MTSharedUtils` and the build constants. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26951.
