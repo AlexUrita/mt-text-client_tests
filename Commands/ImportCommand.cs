@@ -206,6 +206,10 @@ public sealed class ImportCommand : ICommand
         int groupCreated = 0;
         int groupTimedOut = 0;
         int groupRejected = 0;
+        // Client-side ids of folders the core does not have (rejected, or the new id
+        // never showed up). Their algorithms are held back, not saved into a folder
+        // that does not exist.
+        var unmappedGroups = new Dictionary<long, string>();
 
         if (groups.Count > 0)
         {
@@ -236,38 +240,28 @@ public sealed class ImportCommand : ICommand
                 {
                     groupRejected++;
                     results.Add($"  Group '{group.Name}' ({group.Id}): FAILED — {groupNotification.msgString}");
+                    unmappedGroups[group.Id] = group.Name;
                     continue; // Skip ID lookup for failed groups
                 }
 
-                // Wait briefly for AlgorithmListData broadcast to arrive and update AlgoStore
-                Thread.Sleep(300);
+                // The core announces the new folder (and its server-assigned id) in the
+                // next AlgorithmListData push; poll for it instead of one fixed wait.
+                long? serverId = ImportGroupRemap.AwaitGroupId(
+                    conn.AlgoStore.GetAllGroups, group.Name, (AlgorithmGroupType)group.GroupType);
 
-                // Find the new server-assigned group ID by matching name
-                IReadOnlyList<AlgorithmGroupData> serverGroups = conn.AlgoStore.GetAllGroups();
-                bool groupFound = false;
-                foreach (AlgorithmGroupData g in serverGroups)
+                if (serverId.HasValue)
                 {
-                    if (g.name == group.Name && g.groupType == (AlgorithmGroupType)group.GroupType)
+                    groupIdMap[group.Id] = serverId.Value;
+                    if (serverId.Value != group.Id)
                     {
-                        if (g.id != group.Id)
-                        {
-                            groupIdMap[group.Id] = g.id;
-                            results.Add($"    → Remapped group ID: {group.Id} → {g.id}");
-                        }
-                        else
-                        {
-                            // ID wasn't changed (unlikely but possible)
-                            groupIdMap[group.Id] = g.id;
-                        }
-                        groupFound = true;
-                        break;
+                        results.Add($"    → Remapped group ID: {group.Id} → {serverId.Value}");
                     }
                 }
-
-                if (!groupFound)
+                else
                 {
-                    // Could not find the new group — algos will reference orphaned ID
-                    results.Add($"    ⚠ Could not find server-assigned ID for group '{group.Name}'");
+                    unmappedGroups[group.Id] = group.Name;
+                    results.Add($"    ⚠ Could not find server-assigned ID for group '{group.Name}' within " +
+                        $"{ImportGroupRemap.LOOKUP_TIMEOUT_MS / 1000} s — its algorithms are held back");
                 }
             }
         }
@@ -275,8 +269,16 @@ public sealed class ImportCommand : ICommand
         HashSet<long> beforeAlgoIds = conn.AlgoStore.GetAll().Select(a => a.id).ToHashSet();
         int queuedCount = 0;
         int sendFailed = 0;
+        int heldBack = 0;
         foreach (AlgorithmData algo in algorithms)
         {
+            if (unmappedGroups.TryGetValue(algo.groupID, out string? missingGroup))
+            {
+                heldBack++;
+                results.Add($"  {algo.name} ({algo.signature}): HELD BACK — folder '{missingGroup}' is not on Core");
+                continue;
+            }
+
             // Remap groupID if we have a mapping.
             // (No > 0 guard — TryGetValue is itself the filter; groupID=0 is a legal map key.)
             if (groupIdMap.TryGetValue(algo.groupID, out long newGroupId))
@@ -305,7 +307,8 @@ public sealed class ImportCommand : ICommand
         {
             results.Add(
                 $"  Groups: {groupCreated}/{groups.Count} created, {groupTimedOut} timed out, " +
-                $"{groupRejected} rejected.");
+                $"{groupRejected} rejected, {unmappedGroups.Count} not on Core." +
+                (heldBack > 0 ? $" {heldBack} algo(s) held back." : string.Empty));
         }
 
         if (errors.Count > 0)
@@ -324,6 +327,8 @@ public sealed class ImportCommand : ICommand
             GroupsCreated = groupCreated,
             GroupsTimedOut = groupTimedOut,
             GroupsRejected = groupRejected,
+            GroupsUnmapped = unmappedGroups.Count,
+            AlgosHeldBack = heldBack,
         };
 
         if (algorithms.Count > 0 && successCount == 0)
@@ -331,7 +336,9 @@ public sealed class ImportCommand : ICommand
             string code = queuedCount > 0 ? "unconfirmed" : "bulk_failed";
             string reason = queuedCount > 0
                 ? $"{queuedCount} algo(s) were queued but none was observed on Core — outcome unknown."
-                : "no algo could be queued.";
+                : heldBack > 0
+                    ? $"no algo could be queued ({heldBack} held back: their folder is not on Core)."
+                    : "no algo could be queued.";
             return CommandResult.Fail(
                 $"[{conn.Name}] Import did not create an observed algorithm: {reason}\n" +
                 string.Join("\n", results),
@@ -339,13 +346,16 @@ public sealed class ImportCommand : ICommand
                 data);
         }
 
-        bool partial = successCount < algorithms.Count || groupTimedOut > 0 || groupRejected > 0;
+        bool partial = successCount < algorithms.Count || groupTimedOut > 0 || groupRejected > 0
+            || unmappedGroups.Count > 0 || heldBack > 0;
         string status = partial ? "PARTIAL" : "complete";
         string groupNote = groups.Count == 0
             ? string.Empty
             : $" Groups {groupCreated}/{groups.Count} created" +
               (groupTimedOut > 0 ? $", {groupTimedOut} timed out" : string.Empty) +
-              (groupRejected > 0 ? $", {groupRejected} rejected" : string.Empty) + ".";
+              (groupRejected > 0 ? $", {groupRejected} rejected" : string.Empty) +
+              (unmappedGroups.Count > 0 ? $", {unmappedGroups.Count} not on Core" : string.Empty) + "." +
+              (heldBack > 0 ? $" {heldBack} algo(s) held back (folder not on Core)." : string.Empty);
         return CommandResult.Ok(
             $"[{conn.Name}] Import {status}: {successCount}/{algorithms.Count} created.{groupNote}\n" +
             string.Join("\n", results),
