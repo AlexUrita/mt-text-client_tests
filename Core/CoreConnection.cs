@@ -624,16 +624,47 @@ public sealed class CoreConnection : IDisposable
         int timeoutMs = 10_000)
         where TNotification : AbstractNotificationData
     {
-        if (_udpClient == null) { return null; }
+        return SendAndAwaitNotification(send, build, timeoutMs, out _);
+    }
 
+    /// <summary>
+    /// The client-side gate in front of every awaited request: connection, circuit
+    /// breaker, rate limiter. Any result but <see cref="RequestSendState.SentNoReply"/>
+    /// means the request must not be sent (PR #69 review point 2).
+    /// <para>Public only because the test project has no InternalsVisibleTo.</para>
+    /// </summary>
+    public static RequestSendState AdmitRequest(bool hasClient, CircuitBreaker circuit, RateLimiter rateLimit, int timeoutMs)
+    {
+        if (!hasClient)
+        {
+            return RequestSendState.NotConnected;
+        }
         if (timeoutMs > 0)
         {
-            if (!Circuit.AllowCall()) { return null; }
-            if (!RateLimit.ConsumeBlocking(500))
+            if (!circuit.AllowCall())
             {
-                Circuit.RecordFailure();
-                return null;
+                return RequestSendState.CircuitOpen;
             }
+            if (!rateLimit.ConsumeBlocking(500))
+            {
+                circuit.RecordFailure();
+                return RequestSendState.RateLimited;
+            }
+        }
+        return RequestSendState.SentNoReply;
+    }
+
+    private NotificationMessageData? SendAndAwaitNotification<TNotification>(
+        Action send,
+        Func<TNotification, NotificationMessageData> build,
+        int timeoutMs,
+        out RequestSendState state)
+        where TNotification : AbstractNotificationData
+    {
+        state = AdmitRequest(_udpClient != null, Circuit, RateLimit, timeoutMs);
+        if (state != RequestSendState.SentNoReply)
+        {
+            return null;
         }
 
         var wait = new System.Collections.Concurrent.BlockingCollection<NotificationMessageData>(boundedCapacity: 8);
@@ -658,7 +689,7 @@ public sealed class CoreConnection : IDisposable
         _pendingNotificationWaiters[waiterToken] = Deliver;
         try
         {
-            subId = _udpClient.SendNotificationSubscribe(Profile.Exchange, Deliver, -1);
+            subId = _udpClient!.SendNotificationSubscribe(Profile.Exchange, Deliver, -1);
 
             send();
 
@@ -669,6 +700,7 @@ public sealed class CoreConnection : IDisposable
             if (wait.TryTake(out var result, timeoutMs))
             {
                 if (timeoutMs > 0) { Circuit.RecordSuccess(); }
+                state = RequestSendState.Replied;
                 return result;
             }
             if (timeoutMs > 0) { Circuit.RecordFailure(); }
@@ -984,11 +1016,30 @@ public sealed class CoreConnection : IDisposable
     public NotificationMessageData? SendAlgorithmRequest(
         AlgorithmData algoData, AlgoActionType action, int timeoutMs = 30_000)
     {
-        if (_udpClient == null) { return null; }
-        return SendAlgorithmRequest(BuildAlgorithmRequest(algoData, action), timeoutMs);
+        return SendAlgorithmRequest(algoData, action, timeoutMs, out _);
+    }
+
+    /// <summary>
+    /// <see cref="SendAlgorithmRequest(AlgorithmData, AlgoActionType, int)"/> that also
+    /// reports whether the request left the client (<paramref name="state"/>).
+    /// </summary>
+    public NotificationMessageData? SendAlgorithmRequest(
+        AlgorithmData algoData, AlgoActionType action, int timeoutMs, out RequestSendState state)
+    {
+        if (_udpClient == null)
+        {
+            state = RequestSendState.NotConnected;
+            return null;
+        }
+        return SendAlgorithmRequest(BuildAlgorithmRequest(algoData, action), timeoutMs, out state);
     }
 
     private NotificationMessageData? SendAlgorithmRequest(AlgorithmRequestData request, int timeoutMs)
+    {
+        return SendAlgorithmRequest(request, timeoutMs, out _);
+    }
+
+    private NotificationMessageData? SendAlgorithmRequest(AlgorithmRequestData request, int timeoutMs, out RequestSendState state)
     {
         // MTCore 0.7.25589 sends the same single-result notification for these
         // algorithm verbs and single-folder verbs. Only list/paste requests use
@@ -1000,7 +1051,8 @@ public sealed class CoreConnection : IDisposable
                 notificationCode = n.success ? NotificationCode.OK : NotificationCode.ERROR,
                 msgString = n.message ?? string.Empty,
             },
-            timeoutMs: timeoutMs);
+            timeoutMs: timeoutMs,
+            state: out state);
     }
 
     public bool TrySendAlgorithmRequestNoWait(AlgorithmData algoData, AlgoActionType action)

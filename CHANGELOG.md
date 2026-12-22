@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `algos stop-all`: "accepted" only when the request was sent
+
+STOP_ALL replied "accepted (async)" for every missing ack, including when nothing left the client: no connection, the circuit breaker open after repeated timeouts, or the rate limiter refusing (PR #69 review point 2). An emergency stop-all could therefore report success without reaching the core. The awaited-request gate (`CoreConnection.AdmitRequest`) now reports a `RequestSendState`, and START_ALL / STOP_ALL without a reply return `Fail(..., "not_sent")` with the reason when nothing was sent; a sent STOP_ALL without an ack is still "accepted (async)", a sent START_ALL still `unconfirmed`.
+
 ### Vendor re-pin: MTShared 0.7.26899 → 0.7.26951
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26951** on all five RIDs. The source is the `BotClient/lib/MTShared.dll` of the 726951 linux-arm64 archive (no Windows installer for this build yet); the x64 RIDs are the same IL with the PE Machine set to x64 by `scripts/patch_mtshared_arm64.py` (the recipe reproduces the 26899 win-x64 hash from the 26899 arm64 DLL exactly). No wire change: the reflector diff is one new default interface method, `IExchangeUtils.ResolveBalanceMarketType` (Bybit / OKX return SPOT), and the decompiled-source diff adds only that, a `(deleted)` suffix trim in `MTSharedUtils` and the build constants. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26951.
