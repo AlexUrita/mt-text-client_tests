@@ -734,9 +734,9 @@ public static class ToolRegistry
 
         // ── AutoStops (Risk Management) ──
         yield return Tool("mt_autostops_list",
-            "List balance and report auto-stops with status. Pulls a fresh AUTO_STOP " +
-            "subscription snapshot from Core (MTCore 0.7.24554+). The list index of each " +
-            "balance auto-stop is the value to pass to edit/start/stop/delete.",
+            "List balance and report auto-stops with their settings and status, from a fresh list " +
+            "sent by the core. Each kind has its own Index: pass it (with kind) to " +
+            "edit/start/stop/delete.",
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autostops_baseline",
             "Show the core-pushed balance auto-stop baselines (MTCore 0.7.26721 removed the explicit " +
@@ -747,53 +747,92 @@ public static class ToolRegistry
             Prop("ids", "string", "Comma-separated algorithm IDs (optional — omit for all)"),
             Prop("profile", "string", "Target server profile"));
 
-        // AutoStops balance CRUD over the MTCore 0.7.24554 AUTO_STOP request/event
-        // subsystem (the pre-24554 AutoStopAlgorithm.Balance.Filters settings-blob and
-        // AutoStopAlgorithmData type were removed). Fields map to AutoStopOnBalanceData;
-        // index args are positions in the mt_autostops_list snapshot.
+        // AutoStops CRUD over the AUTO_STOP request/event subsystem, for both kinds
+        // (AutoStopOnBalanceData / AutoStopOnReportsData). Index args are positions in the
+        // mt_autostops_list snapshot, per kind.
         yield return Tool("mt_autostops_add",
-            "Create a new balance auto-stop (AutoStopOnBalanceData). Created disabled — call " +
-            "mt_autostops_start to activate. Sends AUTO_STOP_REQUEST(AddRequest) to Core.",
-            Prop("max_loss", "string", "Max-loss threshold (maxLossThreshold, stored as -|value|, e.g. -0.1, -5.0)", required: true),
-            Prop("name", "string", "Optional display name"),
-            Prop("market", "string", "Market type (default FUTURES)"),
-            Prop("asset", "string", "Balance quote asset to watch (quoteAsset, default usdt)"),
-            Prop("keywords", "string", "Optional algo-name keyword filter for the stop action (stopKeywords)"),
+            "Create an auto-stop on balance or on reports, stopped (mt_autostops_start activates it). Needs at least one " +
+            "condition (max_loss, target_profit; reports also liquidation_loss, liquidation_count) and one action " +
+            "(stop, pause, panic_sell). Incomplete or unknown values are refused before anything is sent.",
+            Prop("kind", "string", "'balance' (default) or 'reports'. Each kind has its own list and index"),
+            Prop("max_loss", "string", "Max-loss threshold: an amount in the asset (reports: USD), stored as -|value|"),
+            Prop("target_profit", "string", "Target-profit threshold: an amount, stored as |value|"),
+            Prop("name", "string", "Display name"),
+            Prop("market", "string", "Balance only: market type SPOT, MARGIN, FUTURES or DELIVERY (default FUTURES)"),
+            Prop("asset", "string", "Balance only: asset to watch (default usdt); 'total(usdt)' with market SPOT watches the whole balance"),
+            Prop("stop", "boolean", "Stop matching algos when triggered (default true; false for pause-only or panic-only)"),
+            Prop("keywords", "string", "Comma-separated algo-name keywords for the stop action; empty = every algo"),
             Prop("exclude_keywords", "boolean", "Treat keywords as an exclusion filter"),
-            Prop("panic_sell", "boolean", "Panic-sell positions when triggered (panicSellEnabled)"),
+            Prop("pause", "boolean", "Pause matching algos when triggered"),
+            Prop("pause_seconds", "string", "Pause length in seconds; turns pause on (default 60)"),
+            Prop("pause_keywords", "string", "Comma-separated algo-name keywords for the pause action; empty = every algo"),
+            Prop("exclude_pause_keywords", "boolean", "Treat pause_keywords as an exclusion filter"),
+            Prop("panic_sell", "boolean", "Close positions at market when triggered"),
+            Prop("panic_whitelist", "string", "Comma-separated symbols: panic sell closes only these; 'off' = the auto-stop's own scope"),
+            Prop("panic_whitelist_market", "string", "Market type of panic_whitelist (balance default: the auto-stop's market)"),
+            Prop("markets", "string", "Reports only: comma-separated market types (required for reports)"),
+            Prop("lookback", "string", "Reports only: period H1, H2, H3, H6, H12, D1, D2, D3, D7 or D30 (default H1)"),
+            Prop("symbols", "string", "Reports only: comma-separated symbol filter; matches a part of the symbol"),
+            Prop("exclude_symbols", "boolean", "Reports only: treat symbols as an exclusion filter"),
+            Prop("opened_by", "string", "Reports only: comma-separated algo-name filter (Manual = manual trades)"),
+            Prop("exclude_opened_by", "boolean", "Reports only: treat opened_by as an exclusion filter"),
+            Prop("exclude_emulated", "boolean", "Reports only: leave emulated trades out"),
+            Prop("liquidation_loss", "string", "Reports only: liquidation-loss threshold, stored as -|value|"),
+            Prop("liquidation_count", "string", "Reports only: number of liquidations"),
             Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autostops_edit",
-            "Mutate an existing balance auto-stop by its mt_autostops_list index. " +
-            "Only the fields you pass are updated. Sends AUTO_STOP_REQUEST(UpdateRequest).",
-            Prop("index", "string", "Zero-based list index (use mt_autostops_list to discover)", required: true),
-            Prop("max_loss", "string", "New max-loss threshold (maxLossThreshold)"),
-            Prop("name", "string", "New display name"),
-            Prop("market", "string", "Market type"),
-            Prop("asset", "string", "New balance asset"),
-            Prop("keywords", "string", "New keyword filter"),
-            Prop("exclude_keywords", "boolean", "Set keyword exclusion on"),
+            "Change an auto-stop by its mt_autostops_list index. Only the fields you pass are updated. " +
+            "Editing an auto-stop that is pausing algos resumes them at once.",
+            Prop("index", "string", "Zero-based list index within the kind (use mt_autostops_list to discover)", required: true),
+            Prop("kind", "string", "'balance' (default) or 'reports'. Each kind has its own list and index"),
+            Prop("max_loss", "string", "Max-loss threshold: an amount in the asset (reports: USD), stored as -|value|; 'off' removes it"),
+            Prop("target_profit", "string", "Target-profit threshold: an amount, stored as |value|; 'off' removes it"),
+            Prop("name", "string", "Display name"),
+            Prop("market", "string", "Balance only: market type SPOT, MARGIN, FUTURES or DELIVERY"),
+            Prop("asset", "string", "Balance only: asset to watch; 'total(usdt)' with market SPOT watches the whole balance"),
+            Prop("stop", "boolean", "Stop matching algos when triggered"),
+            Prop("keywords", "string", "Comma-separated algo-name keywords for the stop action; empty = every algo"),
+            Prop("exclude_keywords", "boolean", "Treat keywords as an exclusion filter"),
             Prop("include_keywords", "boolean", "Set keyword exclusion off"),
-            Prop("panic_sell", "boolean", "Set panicSellEnabled=true"),
-            Prop("no_panic_sell", "boolean", "Set panicSellEnabled=false"),
-            Prop("enabled", "boolean", "Set isRunning explicitly"),
+            Prop("pause", "boolean", "Pause matching algos when triggered"),
+            Prop("pause_seconds", "string", "Pause length in seconds; turns pause on (default 60)"),
+            Prop("pause_keywords", "string", "Comma-separated algo-name keywords for the pause action; empty = every algo"),
+            Prop("exclude_pause_keywords", "boolean", "Treat pause_keywords as an exclusion filter"),
+            Prop("panic_sell", "boolean", "Close positions at market when triggered"),
+            Prop("no_panic_sell", "boolean", "Set panic sell off"),
+            Prop("panic_whitelist", "string", "Comma-separated symbols: panic sell closes only these; 'off' = the auto-stop's own scope"),
+            Prop("panic_whitelist_market", "string", "Market type of panic_whitelist (balance default: the auto-stop's market)"),
+            Prop("markets", "string", "Reports only: comma-separated market types"),
+            Prop("lookback", "string", "Reports only: period H1, H2, H3, H6, H12, D1, D2, D3, D7 or D30"),
+            Prop("symbols", "string", "Reports only: comma-separated symbol filter; matches a part of the symbol"),
+            Prop("exclude_symbols", "boolean", "Reports only: treat symbols as an exclusion filter"),
+            Prop("opened_by", "string", "Reports only: comma-separated algo-name filter (Manual = manual trades)"),
+            Prop("exclude_opened_by", "boolean", "Reports only: treat opened_by as an exclusion filter"),
+            Prop("exclude_emulated", "boolean", "Reports only: leave emulated trades out"),
+            Prop("liquidation_loss", "string", "Reports only: liquidation-loss threshold, stored as -|value|; 'off' removes it"),
+            Prop("liquidation_count", "string", "Reports only: number of liquidations; 'off' removes it"),
+            Prop("enabled", "boolean", "Set running explicitly"),
             Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autostops_start",
-            "Enable one balance auto-stop by list index, or all if index is omitted. " +
-            "Sends AUTO_STOP_REQUEST(RunRequest).",
-            Prop("index", "string", "Zero-based list index (optional — omit to enable all)"),
+            "Enable one auto-stop by list index, or every auto-stop of the kind if index is omitted. " +
+            "A start sets the balance baselines from the current balance.",
+            Prop("index", "string", "Zero-based list index within the kind (optional — omit to enable all of the kind)"),
+            Prop("kind", "string", "'balance' (default) or 'reports'. Each kind has its own list and index"),
             Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autostops_stop",
-            "Disable one balance auto-stop by list index, or all if index is omitted. " +
-            "Sends AUTO_STOP_REQUEST(StopRequest).",
-            Prop("index", "string", "Zero-based list index (optional — omit to disable all)"),
+            "Disable one auto-stop by list index, or every auto-stop of the kind if index is omitted. " +
+            "Algos it had paused resume at once.",
+            Prop("index", "string", "Zero-based list index within the kind (optional — omit to disable all of the kind)"),
+            Prop("kind", "string", "'balance' (default) or 'reports'. Each kind has its own list and index"),
             Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_autostops_delete",
-            "Remove a balance auto-stop filter at the given index.",
-            Prop("index", "string", "Zero-based filter index", required: true),
+            "Remove an auto-stop by its list index. Algos it had paused resume at once.",
+            Prop("index", "string", "Zero-based list index within the kind", required: true),
+            Prop("kind", "string", "'balance' (default) or 'reports'. Each kind has its own list and index"),
             Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
 

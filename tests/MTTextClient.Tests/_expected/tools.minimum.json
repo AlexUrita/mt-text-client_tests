@@ -329,7 +329,6 @@
     {
       "name": "mt_autostops_add",
       "required": [
-        "max_loss",
         "confirm"
       ]
     },
