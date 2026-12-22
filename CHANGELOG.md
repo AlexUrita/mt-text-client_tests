@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### `import`: no algorithms in a folder that is not on the core
+
+The import looked for each new folder's server-assigned id once after a fixed 300 ms; the core announces it in its next list push (~650 ms on a remote core), so the lookup could miss and the folder's algorithms were saved with the client-side folder id, a folder that does not exist, while the import still said "complete" (PR #69 review point 3). The lookup now polls for up to 3 s (`ImportGroupRemap.AwaitGroupId`); the algorithms of a folder that is still not found, or that the core rejected, are held back, and the import reports PARTIAL with `GroupsUnmapped` / `AlgosHeldBack`.
+
 ### Vendor re-pin: MTShared 0.7.26899 → 0.7.26951
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26951** on all five RIDs. The source is the `BotClient/lib/MTShared.dll` of the 726951 linux-arm64 archive (no Windows installer for this build yet); the x64 RIDs are the same IL with the PE Machine set to x64 by `scripts/patch_mtshared_arm64.py` (the recipe reproduces the 26899 win-x64 hash from the 26899 arm64 DLL exactly). No wire change: the reflector diff is one new default interface method, `IExchangeUtils.ResolveBalanceMarketType` (Bybit / OKX return SPOT), and the decompiled-source diff adds only that, a `(deleted)` suffix trim in `MTSharedUtils` and the build constants. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26951.
