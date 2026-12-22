@@ -431,6 +431,39 @@ public sealed class AlgosCommand : ICommand
     // "accepted (async)" instead of a long hang. See the STOP_ALL branch below.
     private const int STOP_ALL_ACK_TIMEOUT_MS = 5_000;
 
+    /// <summary>
+    /// The reply to START_ALL / STOP_ALL when no notification came back. Only a request
+    /// that actually left the client may be called "accepted": a closed connection, an
+    /// open circuit breaker or a refused rate limit means nothing reached the core
+    /// (PR #69 review point 2: an emergency stop-all reported "accepted" in that case).
+    /// <para>Public only because the test project has no InternalsVisibleTo.</para>
+    /// </summary>
+    public static CommandResult BulkNoReplyResult(string connName, AlgoActionType actionType, RequestSendState state)
+    {
+        if (state != RequestSendState.SentNoReply)
+        {
+            string why = state switch
+            {
+                RequestSendState.NotConnected => "not connected",
+                RequestSendState.CircuitOpen => "the client circuit breaker is open after repeated core timeouts",
+                RequestSendState.RateLimited => "the client rate limiter refused the request",
+                _ => state.ToString(),
+            };
+            return CommandResult.Fail(
+                $"[{connName}] {actionType} NOT SENT — {why}; nothing reached the core. Retry, or check `status`.",
+                "not_sent",
+                new { Server = connName, Action = actionType.ToString(), Sent = false, Reason = state.ToString() });
+        }
+
+        return actionType == AlgoActionType.STOP_ALL
+            ? CommandResult.Ok(
+                $"[{connName}] {actionType} accepted (async) — stopping in background; verify with `algos list`.",
+                new { Server = connName, Action = actionType.ToString(), Async = true, AckReceived = false, Sent = true })
+            : VendorReply.Unconfirmed(
+                $"[{connName}] {actionType}",
+                new { Server = connName, Action = actionType.ToString() });
+    }
+
     private const int ALGO_STATE_READBACK_MS = 3_000;
     private const int ALGO_STATE_POLL_MS = 100;
     private const string TRADE_LIST_EMPTY = "TradeListEmpty";
@@ -623,17 +656,11 @@ public sealed class AlgosCommand : ICommand
             int timeoutMs = asyncStopAll ? STOP_ALL_ACK_TIMEOUT_MS : 30_000;
 
             NotificationMessageData? notification =
-                conn.SendAlgorithmRequest(new AlgorithmData(), actionType, timeoutMs);
+                conn.SendAlgorithmRequest(new AlgorithmData(), actionType, timeoutMs, out RequestSendState sendState);
 
             if (notification == null)
             {
-                return asyncStopAll
-                    ? CommandResult.Ok(
-                        $"[{conn.Name}] {actionType} accepted (async) — stopping in background; verify with `algos list`.",
-                        new { Server = conn.Name, Action = actionType.ToString(), Async = true, AckReceived = false })
-                    : VendorReply.Unconfirmed(
-                        $"[{conn.Name}] {actionType}",
-                        new { Server = conn.Name, Action = actionType.ToString() });
+                return BulkNoReplyResult(conn.Name, actionType, sendState);
             }
 
             return notification.IsOk
