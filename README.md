@@ -1109,7 +1109,7 @@ MIT — see [LICENSE](LICENSE).
 | `mt_fleet_perf` | Query trading performance subscription status across ALL connected servers. Shows entry counts and subscription state per server. | — | — |
 | `mt_fleet_reports` | Query trade reports across ALL connected servers with per-server P&L breakdown. Shows trades, PnL, fees, win rate, volume per server with fleet totals. | — | — |
 | `mt_fleet_set_margin_type` | Apply a CROSS/ISOLATED margin-type change to <symbol> across the entire fleet (or a filtered subset).  WITHOUT confirm=true the response is a DRY RUN preview: per-profile current_margin (where observable), proposed_margin, would_change flag, and any skip_reason (disconnected, symbol_not_in_pair_cache).  Touches venue-side state on commit and is only reversible by another call — the dry_run contract is the safety boundary. | `symbol`, `margin_type`, `confirm` | ✓ |
-| `mt_notifications_list` | List cached notifications from Core. Shows type, time, and message. | — | — |
+| `mt_notifications_list` | List cached notifications from Core, newest first: time, type and text (data.Items has the full text). An auto-stop shows its reason and how many algos it stopped or paused; a paused algo still reads as running. | — | — |
 | `mt_notifications_subscribe` | Subscribe to real-time notifications from Core (deal complete, order fill, liquidation, alerts, errors). | — | — |
 | `mt_notifications_unsubscribe` | Unsubscribe from notifications. | — | — |
 | `mt_notifications_clear` | Clear cached notification history for a connection. | — | — |
