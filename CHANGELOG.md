@@ -9,6 +9,16 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Triggers: real records, and start / stop / delete by id
+
+`mt_triggers_list` showed only the class name of each push (`MTShared.Network.TriggerRequestData`), so no trigger id was visible and nothing could be started, stopped or deleted. The core sends its complete lists on the subscription (live 2026-12-22, binance / bybit / okx servers):
+- `mt_triggers_list` fetches a fresh list and returns id, name, running state, conditions and actions in `data.Triggers`. No list in time is `unconfirmed`, never "0 triggers".
+- `mt_triggers_start` / `stop` / `delete` take ids (`123` or `123,456`) and send the full records as a list, as the native client does. `mt_triggers_save` takes one trigger or a list, accepts type names (`ORDER_PLACED_TRIGGER`) and refuses a missing type, name, condition or action before anything is sent.
+- Every write is judged by the core's success flag and a fresh list; `data.Ids` holds the ids.
+- `mt_triggers_start_all` / `stop_all` act on the whole account and now require `confirm=true`.
+- Unsubscribe works: the subscription used request id 0, for which it was never sent, and a later subscribe then delivered nothing.
+- `count` is honoured (the `--count N` form was ignored).
+
 ### Numbers sent to the core no longer follow the machine's culture
 
 Under a decimal-comma culture (ru-RU, de-DE, …) values reached the core reshaped (PR #69 review point 5): bulk_edit `set`, create overrides and `profile_settings update` sent `JValue.ToString()` ("1,4", read as 14); `--max-loss 8,5` parsed as 85 (`NumberStyles.Any` reads the comma as a thousands separator); `SanitizeNumeric` dropped the comma so tp / sl "1,5" became 15; `core restart --wait` was culture-formatted. The process now runs under the invariant culture (`Program.UseInvariantCulture`, first thing in `Main`), those write sites format with `InvariantNumbers.Text`, `--max-loss` parses with `NumberStyles.Float` (a comma is refused), and `tp_percent` / `sl_percent` / `trailing_spread` text must be a plain '.' decimal or the call is refused.
@@ -130,7 +140,7 @@ The core acknowledges these on receipt, not on outcome (live, 2026-12-18):
   contain spaces). The command reads every token after them as a profile name,
   so `algo="Shot okx-server"` silently added okx-server as a target.
 
-Confirmation tiers are now 57 registry-gated / 19 command-level / 203 without a
+Confirmation tiers are now 59 registry-gated / 19 command-level / 201 without a
 confirm property (190 command surface + 13 read-only diagnostics).
 
 ### `core dashboard`: plain `Server` name; event-dispatch errors no longer swallowed

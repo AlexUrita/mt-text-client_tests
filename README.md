@@ -1145,15 +1145,15 @@ MIT — see [LICENSE](LICENSE).
 | `mt_alerts_set_running` | Start (running=true) or stop (running=false) alert(s). Requires confirm=true. | `running`, `confirm` | ✓ |
 | `mt_profiling_subscribe` | Subscribe to real-time algorithm profiling data stream. | `symbol`, `algo_id` | — |
 | `mt_profiling_unsubscribe` | Unsubscribe from algorithm profiling data stream. | `symbol`, `algo_id` | — |
-| `mt_triggers_list` | List received trigger events. | — | — |
-| `mt_triggers_subscribe` | Subscribe to trigger events. | — | — |
-| `mt_triggers_unsubscribe` | Unsubscribe from trigger events. | — | — |
-| `mt_triggers_save` | Save/create a trigger action. | `data` | — |
-| `mt_triggers_delete` | Delete a trigger action. | `data` | — |
-| `mt_triggers_start` | Start a trigger action. | `data` | — |
-| `mt_triggers_stop` | Stop a trigger action. | `data` | — |
-| `mt_triggers_start_all` | Start all trigger actions. | — | — |
-| `mt_triggers_stop_all` | Stop all trigger actions. | — | — |
+| `mt_triggers_list` | List the triggers saved on the core (fresh list): id, name, running state, conditions and actions, plus recent pushes. | — | — |
+| `mt_triggers_subscribe` | Subscribe to trigger list changes. | — | — |
+| `mt_triggers_unsubscribe` | Unsubscribe from trigger list changes. | — | — |
+| `mt_triggers_save` | Create or update a trigger. Saved stopped unless isEnabled is true. Returns the core's id in data.Ids. | `data` | — |
+| `mt_triggers_delete` | Delete triggers by id. | `data` | — |
+| `mt_triggers_start` | Start triggers by id. | `data` | — |
+| `mt_triggers_stop` | Stop triggers by id. | `data` | — |
+| `mt_triggers_start_all` | Start every trigger on the account. | `confirm` | ✓ |
+| `mt_triggers_stop_all` | Stop every trigger on the account. | `confirm` | ✓ |
 | `mt_livemarkets_list` | List live market metrics data. | — | — |
 | `mt_livemarkets_subscribe` | Subscribe to live market metrics streaming. | — | — |
 | `mt_livemarkets_unsubscribe` | Unsubscribe from live market metrics. | — | — |

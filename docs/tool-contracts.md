@@ -102,7 +102,7 @@ Verified no-confirm state-changing tools include:
 |---|---|
 | `mt_algos_batch_start` / `mt_algos_batch_stop` | Start or stop matching algorithms across servers |
 | `mt_triggers_save` / `mt_triggers_delete` | Create or delete a trigger action |
-| `mt_triggers_start` / `mt_triggers_stop` / `mt_triggers_start_all` / `mt_triggers_stop_all` | Start or stop triggers |
+| `mt_triggers_start` / `mt_triggers_stop` | Start or stop triggers by id (`start_all` / `stop_all` require `confirm`) |
 | `mt_orders_join` / `mt_orders_split` / `mt_orders_move_batch` | Join, split or move orders |
 | `mt_vault_store_profile` | Write exchange credentials to Vault |
 

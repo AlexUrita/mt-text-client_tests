@@ -1235,36 +1235,38 @@ public static class ToolRegistry
 
         // Triggers
         yield return Tool("mt_triggers_list",
-            "List received trigger events.",
-            Prop("count", "integer", "Number of recent entries to show"),
+            "List the triggers saved on the core (fresh list): id, name, running state, conditions and actions, plus recent pushes.",
+            Prop("count", "integer", "Number of recent subscription pushes to include"),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_subscribe",
-            "Subscribe to trigger events.",
+            "Subscribe to trigger list changes.",
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_unsubscribe",
-            "Unsubscribe from trigger events.",
+            "Unsubscribe from trigger list changes.",
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_save",
-            "Save/create a trigger action.",
-            Prop("data", "string", "Trigger action JSON data", true),
+            "Create or update a trigger. Saved stopped unless isEnabled is true. Returns the core's id in data.Ids.",
+            Prop("data", "string", "Trigger JSON (one object or a list): name, filters [{TriggerType, triggerKeys}], actions [{TriggerActionType, ...}]; id only to update", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_delete",
-            "Delete a trigger action.",
-            Prop("data", "string", "Trigger action JSON data", true),
+            "Delete triggers by id.",
+            Prop("data", "string", "Trigger id(s) from mt_triggers_list, e.g. 123 or 123,456", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_start",
-            "Start a trigger action.",
-            Prop("data", "string", "Trigger action JSON data", true),
+            "Start triggers by id.",
+            Prop("data", "string", "Trigger id(s) from mt_triggers_list, e.g. 123 or 123,456", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_stop",
-            "Stop a trigger action.",
-            Prop("data", "string", "Trigger action JSON data", true),
+            "Stop triggers by id.",
+            Prop("data", "string", "Trigger id(s) from mt_triggers_list, e.g. 123 or 123,456", true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_start_all",
-            "Start all trigger actions.",
+            "Start every trigger on the account.",
+            Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_triggers_stop_all",
-            "Stop all trigger actions.",
+            "Stop every trigger on the account.",
+            Prop("confirm", "boolean", "Must be true to proceed", required: true),
             Prop("profile", "string", "Target server profile"));
 
         // LiveMarkets
