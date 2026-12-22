@@ -34,14 +34,14 @@ and exposed read-only via `mt_autobuy_list`.
 
 | MCP tool name              | Client subcommand    | MTShared wire path                                                                                |
 |----------------------------|----------------------|---------------------------------------------------------------------------------------------------|
-| `mt_autobuy_list`          | `autobuy list`       | Reads `CoreConnection.AutoBuyStore` (local).                                                      |
+| `mt_autobuy_list`          | `autobuy list`       | `ForceRefreshAutoBuys()`: a short-lived subscription that returns the core's complete list.        |
 | `mt_autobuy_subscribe`     | `autobuy subscribe`  | `_udpClient.SendAutoBuySubscribe(...)` — independent RPC, not `AutoBuyRequestData`.               |
 | `mt_autobuy_unsubscribe`   | `autobuy unsubscribe`| `_udpClient.SendAutoBuyUnsubscribe(...)` — independent RPC.                                       |
-| `mt_autobuy_save`          | `autobuy save`       | `SendAutoBuyRequest("SAVE", json)` → `AutoBuyRequestData.RequestActionType.SAVE`.                 |
-| `mt_autobuy_delete`        | `autobuy delete`     | `SendAutoBuyRequest("DELETE", json)` → `RequestActionType.DELETE`.                                |
-| `mt_autobuy_start`         | `autobuy start`      | `SendAutoBuyRequest("START", json)` → `RequestActionType.START`.                                  |
-| `mt_autobuy_stop`          | `autobuy stop`       | `SendAutoBuyRequest("STOP", json)` → `RequestActionType.STOP`.                                    |
-| `mt_autobuy_refresh_pairs` | `autobuy refresh-pairs` | `SendAutoBuyRequest("REFRESH_ASSET_PAIRS", json)` → `RequestActionType.REFRESH_ASSET_PAIRS`.   |
+| `mt_autobuy_save`          | `autobuy save`       | `SendAutoBuyRequest(...)` → `AutoBuyRequestData.RequestActionType.SAVE`.                 |
+| `mt_autobuy_delete`        | `autobuy delete`     | `SendAutoBuyRequest(...)` → `RequestActionType.DELETE`.                                |
+| `mt_autobuy_start`         | `autobuy start`      | `SendAutoBuyRequest(...)` → `RequestActionType.START`.                                  |
+| `mt_autobuy_stop`          | `autobuy stop`       | `SendAutoBuyRequest(...)` → `RequestActionType.STOP`.                                    |
+| `mt_autobuy_refresh_pairs` | `autobuy refresh-pairs` | `SendAutoBuyRequest(...)` → `RequestActionType.REFRESH_ASSET_PAIRS`.   |
 
 ## Parity
 
@@ -66,13 +66,9 @@ Every non-sentinel vendor action has client and MCP coverage.
    call them without an explicit destructive-intent acknowledgement.
    This is intentional for the audit phase — the mandate here is
    *documentation*, not new code — but is recorded as a follow-up.
-2. The `data` argument on save/delete/start/stop is a JSON string
-   passed through verbatim.  There is no client-side schema
-   validation; malformed JSON produces an MTCore-side rejection (the
-   exact wording depends on which `AutoBuyRequest*Data` subclass the
-   action expects: `AutoBuyRequestSaveData.autoBuys`,
-   `AutoBuyRequestDeleteData.autoBuyIds`, …).  Callers using these
-   tools should consult the MTShared types directly.
+2. The `data` argument is still one string: AutoBuy JSON for save, ids
+   for delete/start/stop. It is checked before sending
+   (`AutoBuyRecords`), and `applyToAll` is refused.
 3. AutoBuy events are NOT delivered through `notification_push`.  They
    flow on their own subscription wired in
    `CoreConnection.SubscribeAutoBuy`.
@@ -97,8 +93,6 @@ If the client adds a new tool, (2) fails until the audit is updated.
       `mt_autobuy_delete`, `mt_autobuy_start`, `mt_autobuy_stop`,
       `mt_autobuy_refresh_pairs` — these are destructive in the
       ConfirmGate sense.
-- [ ] Type the `data` argument: explicit fields per action instead
-      of pass-through JSON.
 - [ ] Hook AutoBuy notifications into the unified notification surface
       for consistent observability.
 

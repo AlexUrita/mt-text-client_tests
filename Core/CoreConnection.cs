@@ -2601,32 +2601,86 @@ public sealed class CoreConnection : IDisposable
 
     #region AutoBuy
 
+    // 0 = not subscribed. Subscribes pass requestID -1 so the vendor allocates a real id: it only
+    // does that for a NEGATIVE id, and the 0 used before made unsubscribe a silent no-op, after
+    // which a new subscribe delivered no list (live 2026-12-22, bybit-server).
     private int _autoBuySubscriptionId;
 
     /// <summary>Per-connection auto-buy store.</summary>
     public AutoBuyStore AutoBuyStore { get; } = new AutoBuyStore();
 
-    public void SubscribeAutoBuy()
+    public bool SubscribeAutoBuy()
     {
         if (_udpClient == null)
         {
-            return;
+            return false;
+        }
+        if (_autoBuySubscriptionId > 0)
+        {
+            return true;
         }
 
-        _autoBuySubscriptionId = _udpClient.SendAutoBuySubscribe(
+        _autoBuySubscriptionId = Math.Max(0, _udpClient.SendAutoBuySubscribe(
             Profile.Exchange,
             (AutoBuyResultData data) =>
             {
-                AutoBuyStore.Add(new AutoBuyEntry(Name, data.ActionType.ToString(), data.GetType().Name));
+                long? id = AutoBuyStore.Apply(data);
+                AutoBuyStore.Add(new AutoBuyEntry(Name, data.ActionType.ToString(), id));
             },
-            _autoBuySubscriptionId);
+            -1));
+        return _autoBuySubscriptionId > 0;
     }
 
     public void UnsubscribeAutoBuy()
     {
-        if (_udpClient != null && _autoBuySubscriptionId != 0)
+        if (_udpClient != null && _autoBuySubscriptionId > 0)
         {
             _udpClient.SendAutoBuyUnsubscribe(ref _autoBuySubscriptionId, Profile.Exchange);
+        }
+    }
+
+    /// <summary>
+    /// Fetch the core's current AutoBuy list through a short-lived subscription (the core sends
+    /// the complete list on subscribe). Returns false when no list arrived in time.
+    /// </summary>
+    public bool ForceRefreshAutoBuys(int timeoutMs = 5_000)
+    {
+        if (_udpClient == null)
+        {
+            return false;
+        }
+
+        int subId = -1;
+        // Not disposed: a late event may still call Set() after this method returned.
+        System.Threading.ManualResetEventSlim done = new System.Threading.ManualResetEventSlim(false);
+        try
+        {
+            subId = _udpClient.SendAutoBuySubscribe(
+                Profile.Exchange,
+                (AutoBuyResultData data) =>
+                {
+                    AutoBuyStore.Apply(data);
+                    if (data is AutoBuyResultSubscribedData)
+                    {
+                        done.Set();
+                    }
+                },
+                -1);
+            return done.Wait(timeoutMs);
+        }
+        finally
+        {
+            if (subId > 0 && _udpClient != null)
+            {
+                try
+                {
+                    _udpClient.SendAutoBuyUnsubscribe(ref subId, Profile.Exchange);
+                }
+                catch
+                {
+                    // best-effort
+                }
+            }
         }
     }
 
@@ -2635,122 +2689,25 @@ public sealed class CoreConnection : IDisposable
     /// (<see cref="NotificationCode.OK"/> / <see cref="NotificationCode.ERROR"/>).
     /// Live 2026-12-07: REFRESH_ASSET_PAIRS replies success=true with an EMPTY message,
     /// so the message alone cannot prove the outcome — the flag is the only proof.
-    /// Returns null with <paramref name="requestError"/> set when the request could not
-    /// be built or sent; null with no error means no reply arrived in time.
+    /// The request must be the action's own AutoBuyRequest*Data subtype: the base class leaves
+    /// the core reading past the end of the payload. Null when no reply arrived in time.
     /// </summary>
-    public NotificationMessageData? SendAutoBuyRequest(string actionType, string dataJson, out string? requestError)
+    public NotificationMessageData? SendAutoBuyRequest(AutoBuyRequestData request)
     {
-        requestError = null;
         if (_udpClient == null)
         {
-            requestError = "Not connected";
             return null;
         }
 
-        if (!Enum.TryParse<AutoBuyRequestData.RequestActionType>(actionType, true, out AutoBuyRequestData.RequestActionType action))
-        {
-            requestError = $"Unknown autobuy action: {actionType}. " +
-                "Expected one of SAVE, DELETE, START, STOP, REFRESH_ASSET_PAIRS.";
-            return null;
-        }
-
-        AutoBuyRequestData reqData;
-        try
-        {
-            reqData = BuildAutoBuyRequest(action, dataJson);
-        }
-        catch (Exception ex)
-        {
-            requestError = $"Invalid dataJson for {action}: {ex.Message}";
-            return null;
-        }
-        reqData.exchangeType = Profile.Exchange;
-
+        request.exchangeType = Profile.Exchange;
         return SendAndAwaitNotification<AutoBuyInfoNotificationData>(
-            send: () => _udpClient.SendAutoBuyRequest(reqData),
+            send: () => _udpClient.SendAutoBuyRequest(request),
             build: n => new NotificationMessageData
             {
                 notificationCode = n.success ? NotificationCode.OK : NotificationCode.ERROR,
                 msgString = n.message ?? string.Empty,
             },
             timeoutMs: 5_000);
-    }
-
-    // Per-action subtype pattern: each RequestActionType maps to a
-    // dedicated AutoBuyRequest*Data subtype
-    // with the per-action payload populated via object initializer. Sending
-    // the base AutoBuyRequestData(action) leaves MTCore reading past EOF on
-    // the deserialise side — instantiate the subtype.
-    //
-    // dataJson contract per action:
-    //   SAVE                 → { "autoBuys": [ AutoBuyInfoData{...}, ... ] }
-    //   DELETE               → { "autoBuyIds": [<long>, ...] }
-    //   START / STOP         → { "autoBuyIds": [<long>, ...], "applyToAll": <bool> }
-    //   REFRESH_ASSET_PAIRS  → { } (no payload)
-    private static AutoBuyRequestData BuildAutoBuyRequest(
-        AutoBuyRequestData.RequestActionType action, string dataJson)
-    {
-        Newtonsoft.Json.Linq.JObject obj = string.IsNullOrWhiteSpace(dataJson)
-            ? new Newtonsoft.Json.Linq.JObject()
-            : Newtonsoft.Json.Linq.JObject.Parse(dataJson);
-
-        switch (action)
-        {
-            case AutoBuyRequestData.RequestActionType.SAVE:
-            {
-                var save = new AutoBuyRequestSaveData();
-                if (obj["autoBuys"] is Newtonsoft.Json.Linq.JArray arr)
-                {
-                    save.autoBuys = arr.ToObject<List<AutoBuyInfoData>>()
-                        ?? new List<AutoBuyInfoData>();
-                }
-                else
-                {
-                    save.autoBuys = new List<AutoBuyInfoData>();
-                }
-                return save;
-            }
-            case AutoBuyRequestData.RequestActionType.DELETE:
-            {
-                var del = new AutoBuyRequestDeleteData();
-                if (obj["autoBuyIds"] is Newtonsoft.Json.Linq.JArray ids)
-                {
-                    del.autoBuyIds = ids.ToObject<List<long>>() ?? new List<long>();
-                }
-                else
-                {
-                    del.autoBuyIds = new List<long>();
-                }
-                return del;
-            }
-            case AutoBuyRequestData.RequestActionType.START:
-            {
-                var start = new AutoBuyRequestStartData();
-                if (obj["applyToAll"] != null) { start.applyToAll = obj["applyToAll"]!.ToObject<bool>(); }
-                if (obj["autoBuyIds"] is Newtonsoft.Json.Linq.JArray ids)
-                {
-                    start.autoBuyIds = ids.ToObject<List<long>>() ?? new List<long>();
-                }
-                return start;
-            }
-            case AutoBuyRequestData.RequestActionType.STOP:
-            {
-                var stop = new AutoBuyRequestStopData();
-                if (obj["applyToAll"] != null) { stop.applyToAll = obj["applyToAll"]!.ToObject<bool>(); }
-                if (obj["autoBuyIds"] is Newtonsoft.Json.Linq.JArray ids)
-                {
-                    stop.autoBuyIds = ids.ToObject<List<long>>() ?? new List<long>();
-                }
-                return stop;
-            }
-            case AutoBuyRequestData.RequestActionType.REFRESH_ASSET_PAIRS:
-                return new AutoBuyRequestRefreshAssetPairsData();
-            default:
-                // Unknown action — fall back to the action-only base so the wire
-                // doesn't get an unset enum, but this code path is unreachable
-                // unless MTShared adds a new RequestActionType.
-                return new AutoBuyRequestData(action);
-        }
     }
 
     #endregion
@@ -3717,6 +3674,7 @@ public sealed class CoreConnection : IDisposable
         TriggerStore.Clear();
         LiveMarketStore.Clear();
         AutoBuyStore.Clear();
+        _autoBuySubscriptionId = 0;
         GraphToolStore.Clear();
         NotificationStore.Clear();
         AlertStore.Clear();
