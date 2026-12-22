@@ -48,6 +48,10 @@ public sealed class ConfirmGateStaticTests
         "mt_algos_stop_all",
         "mt_fleet_disconnect",
 
+        // Account-wide trigger start / stop
+        "mt_triggers_start_all",
+        "mt_triggers_stop_all",
+
         // Settings mutation
         "mt_settings_set",
 

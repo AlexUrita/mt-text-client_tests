@@ -2509,56 +2509,121 @@ public sealed class CoreConnection : IDisposable
 
     #region Triggers
 
+    // 0 = not subscribed. Subscribes pass requestID -1 so the vendor allocates a real id: it only
+    // does that for a NEGATIVE id, and the 0 used before made unsubscribe a silent no-op, after
+    // which a new subscribe delivered no list (live 2026-12-22, bybit-server).
     private int _triggersSubscriptionId;
 
     /// <summary>Per-connection trigger store.</summary>
     public TriggerStore TriggerStore { get; } = new TriggerStore();
 
-    public void SubscribeTriggers()
+    public bool SubscribeTriggers()
     {
         if (_udpClient == null)
         {
-            return;
+            return false;
+        }
+        if (_triggersSubscriptionId > 0)
+        {
+            return true;
         }
 
-        _triggersSubscriptionId = _udpClient.SendTriggersSubscribe(
+        _triggersSubscriptionId = Math.Max(0, _udpClient.SendTriggersSubscribe(
             Profile.Exchange,
             (msgType, data) =>
             {
-                TriggerStore.Add(new TriggerEntry(Name, msgType.ToString(), data?.ToString() ?? ""));
+                string? kind = TriggerStore.Apply(data as TriggerRequestData);
+                TriggerStore.Add(new TriggerEntry(Name, kind ?? "UNREADABLE", kind == null ? 0 : TriggerStore.CountOf(kind)));
             },
-            _triggersSubscriptionId);
+            -1));
+        return _triggersSubscriptionId > 0;
     }
 
     public void UnsubscribeTriggers()
     {
-        if (_udpClient != null && _triggersSubscriptionId != 0)
+        if (_udpClient != null && _triggersSubscriptionId > 0)
         {
             _udpClient.SendTriggersUnsubscribe(ref _triggersSubscriptionId, Profile.Exchange);
         }
     }
 
-    public string SendTriggerRequest(string actionType, string dataJson)
+    /// <summary>
+    /// Fetch the core's current trigger list through a short-lived subscription (the core sends
+    /// the complete lists on subscribe). Returns false when no trigger list arrived in time.
+    /// </summary>
+    public bool ForceRefreshTriggers(int timeoutMs = 5_000)
     {
         if (_udpClient == null)
         {
-            return "Not connected";
+            return false;
         }
 
-        var reqData = new TriggerRequestData();
-        reqData.exchangeType = Profile.Exchange;
-        reqData.dataJson = dataJson;
-
-        if (Enum.TryParse<TriggerRequestData.ActionType>(actionType, true, out var action))
+        int subId = -1;
+        // Not disposed: a late push may still call Set() after this method returned.
+        System.Threading.ManualResetEventSlim done = new System.Threading.ManualResetEventSlim(false);
+        HashSet<string> kinds = new HashSet<string>();
+        try
         {
-            reqData.actionType = action;
+            subId = _udpClient.SendTriggersSubscribe(
+                Profile.Exchange,
+                (msgType, data) =>
+                {
+                    string? kind = TriggerStore.Apply(data as TriggerRequestData);
+                    lock (kinds)
+                    {
+                        if (kind != null)
+                        {
+                            kinds.Add(kind);
+                        }
+                        if (kinds.Count == 3)
+                        {
+                            done.Set();
+                        }
+                    }
+                },
+                -1);
+            done.Wait(timeoutMs);
+            lock (kinds)
+            {
+                return kinds.Contains(TriggerStore.KIND_TRIGGERS);
+            }
+        }
+        finally
+        {
+            if (subId > 0 && _udpClient != null)
+            {
+                try
+                {
+                    _udpClient.SendTriggersUnsubscribe(ref subId, Profile.Exchange);
+                }
+                catch
+                {
+                    // best-effort
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Send a trigger request and return the core's reply with its success flag kept
+    /// (<see cref="NotificationCode.OK"/> / <see cref="NotificationCode.ERROR"/>); null when no reply arrived.
+    /// </summary>
+    public NotificationMessageData? SendTriggerRequest(TriggerRequestData request)
+    {
+        if (_udpClient == null)
+        {
+            return null;
         }
 
-        var r = SendAndAwaitNotification<TriggerNotificationData>(
-            send: () => _udpClient.SendTriggerRequest(reqData),
-            build: n => new NotificationMessageData { msgString = n.message ?? "OK" },
+        request.exchangeType = Profile.Exchange;
+        return SendAndAwaitNotification<TriggerNotificationData>(
+            send: () => _udpClient.SendTriggerRequest(request),
+            build: n => new NotificationMessageData
+            {
+                notificationCode = n.success ? NotificationCode.OK : NotificationCode.ERROR,
+                msgString = n.message ?? string.Empty,
+            },
             timeoutMs: 5_000);
-        return r?.msgString ?? "Timeout";
     }
 
     #endregion
@@ -3715,6 +3780,7 @@ public sealed class CoreConnection : IDisposable
         TPSLStore?.Clear();
         TradingPerfStore?.Clear();
         TriggerStore.Clear();
+        _triggersSubscriptionId = 0;
         LiveMarketStore.Clear();
         AutoBuyStore.Clear();
         GraphToolStore.Clear();

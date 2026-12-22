@@ -1533,8 +1533,8 @@ public sealed class McpServer
             "mt_triggers_delete" => $"triggers delete {arguments["data"]?.Value<string>() ?? ""}{profileSuffix}",
             "mt_triggers_start" => $"triggers start {arguments["data"]?.Value<string>() ?? ""}{profileSuffix}",
             "mt_triggers_stop" => $"triggers stop {arguments["data"]?.Value<string>() ?? ""}{profileSuffix}",
-            "mt_triggers_start_all" => $"triggers start-all{profileSuffix}",
-            "mt_triggers_stop_all" => $"triggers stop-all{profileSuffix}",
+            "mt_triggers_start_all" => $"triggers start-all{confirm}{profileSuffix}",
+            "mt_triggers_stop_all" => $"triggers stop-all{confirm}{profileSuffix}",
 
             // LiveMarkets
             "mt_livemarkets_list" => $"livemarkets list{profileSuffix}",
