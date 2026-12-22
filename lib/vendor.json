@@ -1,6 +1,6 @@
 {
-  "version": "726899",
-  "core_build": "0.7.26899",
+  "version": "726951",
+  "core_build": "0.7.26951",
   "platforms": {
     "osx-arm64": {
       "url": "https://cdn3.moontrader.com/beta/macos-arm64/MoonTrader-macos-arm64-version_725925.tar.xz",
@@ -10,7 +10,7 @@
       "files": {
         "MTShared.dll": {
           "path": "MoonTrader.app/Contents/Resources/Data/Managed/MTShared.dll",
-          "sha256": "ef30ce15ebdc254abbce81dc0df7e60f89ab33132c374c3e7940cdaec658c16e"
+          "sha256": "bcbf3df030bb5cca3e95be69158b17d60eedc75accac7329789c1f7e264e22c6"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -26,7 +26,7 @@
       "files": {
         "MTShared.dll": {
           "path": "MoonTrader.app/Contents/Resources/Data/Managed/MTShared.dll",
-          "sha256": "d2a5aac4ceb6c2a20ea89ac8b81f60fb629ab0c73e5411980613c9e87f612bc0"
+          "sha256": "e12b58ff70d9e9fe79b8e690abb895640f8b776085a4d6b0a5c56f16c29b151b"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -42,7 +42,7 @@
       "files": {
         "MTShared.dll": {
           "path": "BotClient/lib/MTShared.dll",
-          "sha256": "d2a5aac4ceb6c2a20ea89ac8b81f60fb629ab0c73e5411980613c9e87f612bc0"
+          "sha256": "e12b58ff70d9e9fe79b8e690abb895640f8b776085a4d6b0a5c56f16c29b151b"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -58,7 +58,7 @@
       "files": {
         "MTShared.dll": {
           "path": "BotClient/lib/MTShared.dll",
-          "sha256": "ef30ce15ebdc254abbce81dc0df7e60f89ab33132c374c3e7940cdaec658c16e"
+          "sha256": "bcbf3df030bb5cca3e95be69158b17d60eedc75accac7329789c1f7e264e22c6"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
@@ -74,7 +74,7 @@
       "files": {
         "MTShared.dll": {
           "path": "BotClient/lib/MTShared.dll",
-          "sha256": "d2a5aac4ceb6c2a20ea89ac8b81f60fb629ab0c73e5411980613c9e87f612bc0"
+          "sha256": "e12b58ff70d9e9fe79b8e690abb895640f8b776085a4d6b0a5c56f16c29b151b"
         },
         "LiteNetLib.dll": {
           "path": "lib/LiteNetLib.dll",
