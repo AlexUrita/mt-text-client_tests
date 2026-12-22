@@ -9,6 +9,9 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Numbers sent to the core no longer follow the machine's culture
+
+Under a decimal-comma culture (ru-RU, de-DE, …) values reached the core reshaped (PR #69 review point 5): bulk_edit `set`, create overrides and `profile_settings update` sent `JValue.ToString()` ("1,4", read as 14); `--max-loss 8,5` parsed as 85 (`NumberStyles.Any` reads the comma as a thousands separator); `SanitizeNumeric` dropped the comma so tp / sl "1,5" became 15; `core restart --wait` was culture-formatted. The process now runs under the invariant culture (`Program.UseInvariantCulture`, first thing in `Main`), those write sites format with `InvariantNumbers.Text`, `--max-loss` parses with `NumberStyles.Float` (a comma is refused), and `tp_percent` / `sl_percent` / `trailing_spread` text must be a plain '.' decimal or the call is refused.
 ### `import`: no algorithms in a folder that is not on the core
 
 The import looked for each new folder's server-assigned id once after a fixed 300 ms; the core announces it in its next list push (~650 ms on a remote core), so the lookup could miss and the folder's algorithms were saved with the client-side folder id, a folder that does not exist, while the import still said "complete" (PR #69 review point 3). The lookup now polls for up to 3 s (`ImportGroupRemap.AwaitGroupId`); the algorithms of a folder that is still not found, or that the core rejected, are held back, and the import reports PARTIAL with `GroupsUnmapped` / `AlgosHeldBack`.

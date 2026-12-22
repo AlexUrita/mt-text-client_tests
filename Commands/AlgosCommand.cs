@@ -2035,7 +2035,7 @@ public sealed class AlgosCommand : ICommand
                     {
                         JTokenType.String => prop.Value.Value<string>() ?? "",
                         JTokenType.Boolean => prop.Value.Value<bool>() ? "ON" : "OFF",
-                        _ => prop.Value.ToString(),
+                        _ => InvariantNumbers.Text(prop.Value),
                     };
                     diffs.Add($"{prop.Name}: {cur} → {newVal}");
                     if (newVal != cur) entry.WillMutate = true;
@@ -2092,7 +2092,7 @@ public sealed class AlgosCommand : ICommand
                     {
                         JTokenType.String => prop.Value.Value<string>() ?? "",
                         JTokenType.Boolean => prop.Value.Value<bool>() ? "ON" : "OFF",
-                        _ => prop.Value.ToString(),
+                        _ => InvariantNumbers.Text(prop.Value),
                     };
                     var (ok, e) = AlgorithmStore.UpdateParameter(algo, prop.Name, newVal);
                     if (!ok) return (false, $"set[{prop.Name}]: {e}");
@@ -2433,7 +2433,7 @@ public sealed class AlgosCommand : ICommand
                 {
                     JTokenType.String => prop.Value.Value<string>() ?? "",
                     JTokenType.Boolean => prop.Value.Value<bool>() ? "ON" : "OFF",
-                    _ => prop.Value.ToString(),
+                    _ => InvariantNumbers.Text(prop.Value),
                 };
                 var (ok, err) = AlgorithmStore.UpdateParameter(fresh, key, newVal);
                 if (ok) appliedOverrides.Add(key);

@@ -411,7 +411,7 @@ public sealed class SettingsCommand : ICommand
             var token = Newtonsoft.Json.Linq.JObject.Parse(updatesJson);
             updated = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var prop in token.Properties())
-                updated[prop.Name] = prop.Value?.ToString() ?? "";
+                updated[prop.Name] = InvariantNumbers.Text(prop.Value);
         }
         catch (Exception ex)
         {
