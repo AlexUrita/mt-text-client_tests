@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text;
 using MTTextClient.Core;
 namespace MTTextClient.Commands;
@@ -17,6 +19,8 @@ namespace MTTextClient.Commands;
 /// </summary>
 public sealed class NotificationsCommand : ICommand
 {
+    private const int MAX_ROW_TEXT = 300;
+
     private readonly ConnectionManager _manager;
 
     public string Name => "notifications";
@@ -95,7 +99,7 @@ public sealed class NotificationsCommand : ICommand
         {
             NotificationEntry entry = entries[i];
             string time = entry.ReceivedAtUtc.ToString("HH:mm:ss.fff");
-            string msg = entry.Message.Length > 80 ? entry.Message.Substring(0, 80) + "..." : entry.Message;
+            string msg = entry.Message.Length > MAX_ROW_TEXT ? entry.Message.Substring(0, MAX_ROW_TEXT) + "..." : entry.Message;
             msg = msg.Replace("|", "\\|").Replace("\n", " ");
             sb.AppendLine($"| {time} | {entry.NotificationType} | {msg} |");
         }
@@ -103,7 +107,16 @@ public sealed class NotificationsCommand : ICommand
         sb.AppendLine();
         sb.AppendLine($"Subscribed: {conn.IsNotificationSubscribed}");
 
-        return CommandResult.Ok(sb.ToString(), new { count = entries.Count });
+        return CommandResult.Ok(sb.ToString(), new
+        {
+            count = entries.Count,
+            Items = entries.AsEnumerable().Reverse().Select(e => new
+            {
+                TimeUtc = e.ReceivedAtUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+                Type = e.NotificationType,
+                e.Message,
+            }).ToList(),
+        });
     }
 
     private CommandResult HandleSubscribe(string? targetProfile)

@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Notifications: the text, not only the name
+
+`mt_notifications_list` showed each notification as its name twice (`AutoStop | AutoStop`). It now adds the core's text, written by the vendor converter: for an auto-stop the reason, the limit, the balance and how many algorithms were stopped or paused and until when. That is the only sign of a pause, because a paused algorithm still reads as running. The name stays in front of the text. `data.Items` lists time, type and full message, newest first.
+
 ### Auto-stops: every option, and auto-stops on reports
 
 The client could create only a max-loss auto-stop on balance with the Stop action. Live 2026-12-22 (binance / bybit / okx servers), both kinds:

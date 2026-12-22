@@ -1971,7 +1971,7 @@ public sealed class CoreConnection : IDisposable
             (AbstractNotificationData data) =>
             {
                 string typeName = data.GetType().Name.Replace("NotificationData", "");
-                string message = data.notificationDescriptor.Id ?? "";
+                string message = NotificationText.Of(data);
                 string profileName = data.profileName ?? Profile.Name;
                 var entry = new NotificationEntry(profileName, typeName, message, "", data.creationTime);
                 NotificationStore.Add(entry);

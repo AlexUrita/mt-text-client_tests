@@ -1068,7 +1068,8 @@ public static class ToolRegistry
 
         // ── Notifications ──
         yield return Tool("mt_notifications_list",
-            "List cached notifications from Core. Shows type, time, and message.",
+            "List cached notifications from Core, newest first: time, type and text (data.Items has the full text). " +
+            "An auto-stop shows its reason and how many algos it stopped or paused; a paused algo still reads as running.",
             Prop("count", "string", "Number of notifications to show (default: 50)"),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_notifications_subscribe",
