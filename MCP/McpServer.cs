@@ -1037,6 +1037,32 @@ public sealed class McpServer
             : $"Argument 'index' must be a non-negative integer (got '{text}'); rejected — use mt_autostops_list to find the index.";
     }
 
+    /// <summary>Decimal arguments that SanitizeNumeric lowers into the REPL line.</summary>
+    private static readonly string[] DECIMAL_ARGUMENTS = { "tp_percent", "sl_percent", "trailing_spread" };
+
+    /// <summary>
+    /// PR #69 review point 5: SanitizeNumeric dropped every non-digit, so tp / sl "1,5"
+    /// became 15. A decimal argument given as text must use '.' (invariant); anything
+    /// else is refused instead of being reshaped into a different number.
+    /// </summary>
+    public static string? ValidateDecimalArguments(Newtonsoft.Json.Linq.JObject arguments)
+    {
+        foreach (string name in DECIMAL_ARGUMENTS)
+        {
+            Newtonsoft.Json.Linq.JToken? token = arguments[name];
+            if (token == null || token.Type != Newtonsoft.Json.Linq.JTokenType.String)
+            {
+                continue;
+            }
+            string text = token.Value<string>() ?? "";
+            if (text.Trim().Length > 0 && !InvariantNumbers.IsDecimal(text))
+            {
+                return $"Argument '{name}' must be a number with '.' as the decimal separator (got '{text}'); rejected.";
+            }
+        }
+        return null;
+    }
+
     private static bool HasBatchTargets(Newtonsoft.Json.Linq.JObject arguments)
     {
         Newtonsoft.Json.Linq.JToken? profiles = arguments["profiles"];
@@ -1095,6 +1121,12 @@ public sealed class McpServer
             {
                 return indexError;
             }
+        }
+
+        string? decimalError = ValidateDecimalArguments(arguments);
+        if (decimalError != null)
+        {
+            return decimalError;
         }
 
         // Every string anywhere in the arguments is interpolated into the REPL
@@ -1559,7 +1591,7 @@ public sealed class McpServer
             "mt_folders_add" => $"folders add {SanitiseToken(arguments["name"]?.Value<string>())}{confirm}",
             "mt_folders_edit" => $"folders edit {SanitiseToken(arguments["old_name"]?.Value<string>())} {SanitiseToken(arguments["new_name"]?.Value<string>())}{confirm}",
             "mt_folders_delete" => $"folders delete {SanitiseToken(arguments["name"]?.Value<string>())}{confirm}",
-            "mt_core_restart" => $"core restart{profileSuffix}{confirm}{(arguments["wait"] is null ? "" : $" --wait {arguments["wait"]}")}",
+            "mt_core_restart" => $"core restart{profileSuffix}{confirm}{(arguments["wait"] is null ? "" : $" --wait {SanitiseToken(InvariantNumbers.Text(arguments["wait"]), allowDot: true)}")}",
             "mt_core_restart_update" => $"core restart-update{profileSuffix}{confirm}",
             "mt_core_clear_orders" => $"core clear-orders{profileSuffix}{confirm}",
             "mt_core_clear_archive" => $"core clear-archive{profileSuffix}{confirm}",

@@ -333,7 +333,7 @@ public sealed class AutoStopsCommand : ICommand
 
         var flags = ParseFlags(args);
         if (!flags.TryGetValue("--max-loss", out string? maxLossStr) ||
-            !double.TryParse(maxLossStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double maxLoss))
+            !double.TryParse(maxLossStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double maxLoss))
         {
             return CommandResult.Fail("autostops add --max-loss <value> is required (e.g. -0.1 or 5.0).");
         }
@@ -421,7 +421,7 @@ public sealed class AutoStopsCommand : ICommand
         AutoStopOnBalanceData a = new AutoStopOnBalanceData(balance[idx]);
 
         var flags = ParseFlags(args.GetRange(1, args.Count - 1));
-        if (flags.TryGetValue("--max-loss", out string? mls) && double.TryParse(mls, NumberStyles.Any, CultureInfo.InvariantCulture, out double ml))
+        if (flags.TryGetValue("--max-loss", out string? mls) && double.TryParse(mls, NumberStyles.Float, CultureInfo.InvariantCulture, out double ml))
             a.maxLossThreshold = LossThreshold(ml);
         if (flags.TryGetValue("--name", out string? name)) a.name = name;
         if (flags.TryGetValue("--market", out string? mk)) a.marketType = (MarketType)ResolveMarket(mk);

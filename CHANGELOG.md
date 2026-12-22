@@ -9,6 +9,10 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Numbers sent to the core no longer follow the machine's culture
+
+Under a decimal-comma culture (ru-RU, de-DE, …) values reached the core reshaped (PR #69 review point 5): bulk_edit `set`, create overrides and `profile_settings update` sent `JValue.ToString()` ("1,4", read as 14); `--max-loss 8,5` parsed as 85 (`NumberStyles.Any` reads the comma as a thousands separator); `SanitizeNumeric` dropped the comma so tp / sl "1,5" became 15; `core restart --wait` was culture-formatted. The process now runs under the invariant culture (`Program.UseInvariantCulture`, first thing in `Main`), those write sites format with `InvariantNumbers.Text`, `--max-loss` parses with `NumberStyles.Float` (a comma is refused), and `tp_percent` / `sl_percent` / `trailing_spread` text must be a plain '.' decimal or the call is refused.
+
 ### Vendor re-pin: MTShared 0.7.26899 → 0.7.26951
 
 `MTShared.dll` is re-pinned to MTCore **0.7.26951** on all five RIDs. The source is the `BotClient/lib/MTShared.dll` of the 726951 linux-arm64 archive (no Windows installer for this build yet); the x64 RIDs are the same IL with the PE Machine set to x64 by `scripts/patch_mtshared_arm64.py` (the recipe reproduces the 26899 win-x64 hash from the 26899 arm64 DLL exactly). No wire change: the reflector diff is one new default interface method, `IExchangeUtils.ResolveBalanceMarketType` (Bybit / OKX return SPOT), and the decompiled-source diff adds only that, a `(deleted)` suffix trim in `MTSharedUtils` and the build constants. LiteNetLib unchanged. `ExpectedCoreBuild` and the pin tests move to 0.7.26951.

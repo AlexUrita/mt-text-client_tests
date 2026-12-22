@@ -27,8 +27,25 @@ public static class Program
     private static readonly DiagnosticInvestigationManager Investigations = new();
     private static readonly System.Threading.CancellationTokenSource DiagnosticCancellation = new();
 
+    /// <summary>
+    /// Every number this client formats or parses is wire data, so the process runs
+    /// under the invariant culture: under ru-RU / de-DE a default ToString turned 1.4
+    /// into "1,4" and the core read it as 14 (PR #69 review point 5). Set before any
+    /// worker thread starts so they all inherit it.
+    /// </summary>
+    public static void UseInvariantCulture()
+    {
+        System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = invariant;
+        System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = invariant;
+        System.Globalization.CultureInfo.CurrentCulture = invariant;
+        System.Globalization.CultureInfo.CurrentUICulture = invariant;
+    }
+
     public static void Main(string[] args)
     {
+        UseInvariantCulture();
+
         // Emit UTF-8 regardless of the platform console code page. On Windows the
         // default is the ANSI code page (cp1252), which turns box-drawing and dash
         // characters in JSON payloads into bytes a client cannot decode.
