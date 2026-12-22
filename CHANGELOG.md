@@ -12,6 +12,9 @@ Versions follow [SemVer](https://semver.org).
 ### `import`: no algorithms in a folder that is not on the core
 
 The import looked for each new folder's server-assigned id once after a fixed 300 ms; the core announces it in its next list push (~650 ms on a remote core), so the lookup could miss and the folder's algorithms were saved with the client-side folder id, a folder that does not exist, while the import still said "complete" (PR #69 review point 3). The lookup now polls for up to 3 s (`ImportGroupRemap.AwaitGroupId`); the algorithms of a folder that is still not found, or that the core rejected, are held back, and the import reports PARTIAL with `GroupsUnmapped` / `AlgosHeldBack`.
+### `algos stop-all`: "accepted" only when the request was sent
+
+STOP_ALL replied "accepted (async)" for every missing ack, including when nothing left the client: no connection, the circuit breaker open after repeated timeouts, or the rate limiter refusing (PR #69 review point 2). An emergency stop-all could therefore report success without reaching the core. The awaited-request gate (`CoreConnection.AdmitRequest`) now reports a `RequestSendState`, and START_ALL / STOP_ALL without a reply return `Fail(..., "not_sent")` with the reason when nothing was sent; a sent STOP_ALL without an ack is still "accepted (async)", a sent START_ALL still `unconfirmed`.
 
 ### Vendor re-pin: MTShared 0.7.26899 → 0.7.26951
 
