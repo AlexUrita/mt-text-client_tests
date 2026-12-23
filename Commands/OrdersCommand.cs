@@ -2322,7 +2322,7 @@ public sealed class OrdersCommand : ICommand
 
         string clientOrderId = args[0];
         byte count = 2;
-        float percentage = 50f;
+        float percentage = PartialClose.SPLIT_OFFSET_PERCENT;
         MarketType marketType = MarketType.FUTURES;
 
         if (args.Length > 1 && (!byte.TryParse(args[1], System.Globalization.NumberStyles.None,
