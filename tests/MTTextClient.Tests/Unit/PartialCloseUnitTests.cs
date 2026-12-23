@@ -45,6 +45,15 @@ public sealed class PartialCloseUnitTests
         PartialClose.ClosingSide(side, amount).Should().Be(expected);
     }
 
+    [Fact]
+    public void The_part_to_close_is_the_smaller_or_the_newer_one_and_never_too_big()
+    {
+        PartialClose.PickPart(new[] { (1L, 8m), (2L, 9m) }, 8m).Should().Be(1L);
+        PartialClose.PickPart(new[] { (1L, 8m), (2L, 8m) }, 8m).Should().Be(2L);
+        PartialClose.PickPart(new[] { (1L, 9m), (2L, 9m) }, 8m).Should().BeNull();
+        PartialClose.PickPart(System.Array.Empty<(long, decimal)>(), 8m).Should().BeNull();
+    }
+
     private static decimal D(string text) =>
         decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 }

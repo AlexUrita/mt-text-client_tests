@@ -533,11 +533,25 @@ public sealed class OrdersCommand : ICommand
         }
 
         OrderSideType side = PartialClose.ClosingSide(position.PositionSide, position.Amount);
-        NotificationMessageData? notification = conn.PlaceOrder(BuildOrderRequest(
-            conn.Profile.Exchange, position.MarketType, symbol, side, qty, price: 0,
-            position.PositionSide, reduceOnly: true, OrderType.MARKET, emulated: false, iceberg: false));
+        // Half of a position with one TP/SL: split the TP/SL and close one part, so
+        // the half that stays keeps a TP/SL of its own size.
+        long? partId = null;
+        if (percentage == 50m && (!pair.UseMinNotional || (double)(qty * position.EntryPrice) >= pair.MinNotional))
+        {
+            partId = SplitTpslInHalf(conn, position, symbol, side, ref qty, out CommandResult? stop);
+            if (stop != null)
+            {
+                return stop;
+            }
+        }
 
-        if (notification != null && !notification.IsOk)
+        NotificationMessageData? notification = partId.HasValue
+            ? conn.PanicSellTpsl(partId.Value, timeoutMs: 4_000)
+            : conn.PlaceOrder(BuildOrderRequest(
+                conn.Profile.Exchange, position.MarketType, symbol, side, qty, price: 0,
+                position.PositionSide, reduceOnly: true, OrderType.MARKET, emulated: false, iceberg: false));
+
+        if (!partId.HasValue && notification != null && !notification.IsOk)
         {
             return CommandResult.Fail($"[{conn.Name}] Close {symbol} FAILED — {notification.notificationCode}: {notification}");
         }
@@ -556,7 +570,7 @@ public sealed class OrdersCommand : ICommand
                     && p.PositionSide == position.PositionSide);
                 remaining = now == null ? 0m : Math.Abs(now.Amount);
             }
-            if (remaining <= before - qty || sw.ElapsedMilliseconds >= 6_000)
+            if (remaining <= before - qty || sw.ElapsedMilliseconds >= (partId.HasValue ? 10_000 : 6_000))
             {
                 break;
             }
@@ -565,16 +579,9 @@ public sealed class OrdersCommand : ICommand
 
         // The core does not shrink the TP/SL with the position (live 2026-12-23, all three
         // venues; binance even drops the TP order), so say so instead of reporting a clean close.
-        bool tpslRead = TpslBookRead.TryRead(conn, 3_000);
-        decimal tpslQty = 0m;
-        if (tpslRead && conn.TPSLStore != null)
-        {
-            tpslQty = conn.TPSLStore.GetAll()
-                .Where(t => t.MarketType == position.MarketType && t.Side == side
-                    && t.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase))
-                .Sum(t => (decimal)t.Qty);
-        }
-        string? warning = !tpslRead
+        List<TPSLPositionSnapshot>? tpsls = ReadTpsls(conn, position.MarketType, symbol, side);
+        decimal? tpslQty = tpsls?.Sum(t => (decimal)t.Qty);
+        string? warning = tpslQty == null
             ? "the TP/SL list could not be read; check that it matches the size left (`tpsl list`)"
             : tpslQty > remaining
                 ? $"the TP/SL still covers {tpslQty}, not the {remaining} left, and the exchange may have dropped or may refuse it; " +
@@ -588,12 +595,21 @@ public sealed class OrdersCommand : ICommand
             Percentage = percentage,
             Quantity = qty,
             Remaining = remaining,
-            TpslQuantity = tpslRead ? tpslQty : (decimal?)null,
+            TpslQuantity = tpslQty,
             Warning = warning,
+            Method = partId.HasValue ? "TPSL_SPLIT" : "REDUCE_ONLY",
             Action = "CLOSE"
         };
         if (remaining > before - qty)
         {
+            if (partId.HasValue)
+            {
+                return CommandResult.Fail(
+                    $"[{conn.Name}] Close {percentage}% of {symbol}: the TP/SL was split and closing part {partId} ({qty}) was sent " +
+                    $"(core reply: {notification?.ToString() ?? "none"}), but the position still shows {remaining} — unconfirmed. " +
+                    "The core can take up to a minute; read the position back before retrying.",
+                    "unconfirmed", data);
+            }
             return CommandResult.Fail(
                 $"[{conn.Name}] Close {percentage}% of {symbol}: a reduce-only order for {qty} was sent, but the position " +
                 $"still shows {remaining} after 6 s — unconfirmed; read it back before retrying.",
@@ -603,6 +619,87 @@ public sealed class OrdersCommand : ICommand
         return CommandResult.Ok(
             $"[{conn.Name}] {symbol} position: closed {qty} of {before} ({percentage}%), {remaining} left ✓" +
             (warning == null ? string.Empty : $" WARNING: {warning}."), data);
+    }
+
+    /// <summary>
+    /// Split the position's only TP/SL into two and return the id of the part to close;
+    /// <paramref name="qty"/> becomes that part's size. Null: not possible or not applied,
+    /// nothing changed, close with a reduce-only order instead. <paramref name="stop"/> is
+    /// set when the split may have happened, but no part can be closed safely.
+    /// </summary>
+    private static long? SplitTpslInHalf(
+        CoreConnection conn, PositionSnapshot position, string symbol, OrderSideType side,
+        ref decimal qty, out CommandResult? stop)
+    {
+        stop = null;
+        List<TPSLPositionSnapshot>? before = ReadTpsls(conn, position.MarketType, symbol, side);
+        if (before == null || before.Count != 1 || before[0].IsEmulated
+            || (decimal)before[0].Qty != Math.Abs(position.Amount)
+            || !conn.ForceRefreshOrders(2_000))
+        {
+            return null;
+        }
+
+        OrderSnapshot? leg = conn.AccountStore.GetOrders(activeOnly: true)
+            .Where(o => o.MarketType == position.MarketType && o.Side == side
+                && (o.IsTakeProfit || o.IsStopLoss)
+                && o.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(o => o.IsTakeProfit)
+            .FirstOrDefault();
+        if (leg == null)
+        {
+            return null;
+        }
+
+        // The reply is not used: the core answers "could not find tpsl" for splits it applied.
+        conn.SplitOrder(position.MarketType, leg.ClientOrderId, 2, PartialClose.SPLIT_OFFSET_PERCENT);
+        List<TPSLPositionSnapshot>? after = null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 6_000)
+        {
+            after = ReadTpsls(conn, position.MarketType, symbol, side) ?? after;
+            if (after != null && after.Count == 2
+                && after.Sum(t => (decimal)t.Qty) == Math.Abs(position.Amount))
+            {
+                break;
+            }
+            System.Threading.Thread.Sleep(250);
+        }
+
+        if (after != null && after.Count == 1 && after[0].Id == before[0].Id && after[0].Qty == before[0].Qty)
+        {
+            return null;
+        }
+
+        long? id = after != null && after.Count == 2
+            ? PartialClose.PickPart(after.Select(t => (t.Id, (decimal)t.Qty)), qty)
+            : null;
+        if (id == null)
+        {
+            stop = CommandResult.Fail(
+                $"[{conn.Name}] Close 50% of {symbol}: a split of its TP/SL was sent, but the list does not show two usable halves. " +
+                "Nothing was closed; check `tpsl list` before retrying.",
+                "unconfirmed");
+            return null;
+        }
+
+        qty = (decimal)after!.First(t => t.Id == id.Value).Qty;
+        return id;
+    }
+
+    /// <summary>The running TP/SLs that close this side of the pair, or null when no list arrived.</summary>
+    private static List<TPSLPositionSnapshot>? ReadTpsls(
+        CoreConnection conn, MarketType marketType, string symbol, OrderSideType side)
+    {
+        if (!TpslBookRead.TryRead(conn, 3_000) || conn.TPSLStore == null)
+        {
+            return null;
+        }
+
+        return conn.TPSLStore.GetAll()
+            .Where(t => t.MarketType == marketType && t.Side == side
+                && t.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     private CommandResult CloseAllPositions(string? targetProfile, bool confirmed)
