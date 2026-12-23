@@ -161,6 +161,10 @@ public sealed class ReportsCommand : ICommand
         string? sideFilter = null;
         string? tradeModeFilter = null;
 
+        // A word that is neither a flag nor a period used to be skipped, so
+        // "reports 5y" silently answered with the last 24 hours.
+        string? unknownPeriod = null;
+
         for (int i = 0; i < cleanArgs.Count; i++)
         {
             string? a = cleanArgs[i].ToLowerInvariant();
@@ -206,14 +210,23 @@ public sealed class ReportsCommand : ICommand
                 case "--mode":
                     if (i + 1 < cleanArgs.Count) { tradeModeFilter = cleanArgs[++i]; }
                     break;
+                default:
+                    if (!a!.StartsWith("--", StringComparison.Ordinal)) { unknownPeriod ??= cleanArgs[i]; }
+                    break;
             }
         }
 
         // B6: Parse advanced filter enums for the request
-        List<ReportClosedByType>? closedByList = ParseClosedByFilter(closedByFilter);
-        List<MarketType>? marketTypes = ParseMarketTypeFilter(marketTypeFilter);
-        List<OrderSideType>? orderSideTypes = ParseOrderSideFilter(sideFilter);
-        TradeModeType tradeModeType = ParseTradeModeType(tradeModeFilter);
+        if (unknownPeriod != null)
+        {
+            return CommandResult.Fail(Core.ReportDateRangeResolver.UnknownPeriod(unknownPeriod), "invalid_date");
+        }
+
+        if (!Core.ReportFilterParser.TryParse(closedByFilter, marketTypeFilter, sideFilter, tradeModeFilter,
+                out Core.ReportFilters filters, out string? filterCode, out string? filterError))
+        {
+            return CommandResult.Fail(filterError!, filterCode);
+        }
 
         if (!Core.ReportDateRangeResolver.TryResolve(period, fromArg, toArg, DateTime.UtcNow,
                 out Core.ReportDateRange dateRange, out string? dateError))
@@ -232,7 +245,7 @@ public sealed class ReportsCommand : ICommand
         // Request reports from MT-Core (with extended filters)
         ReportListData? reportList = conn.RequestReports(
             unixFrom, unixTo, symbolFilter, algoFilter, sigFilter,
-            includeMetrics, excludeEmulated, closedByList, marketTypes, orderSideTypes, tradeModeType);
+            includeMetrics, excludeEmulated, filters.ClosedBy, filters.Markets, filters.Sides, filters.Mode);
 
         if (reportList == null)
         {
@@ -551,92 +564,6 @@ public sealed class ReportsCommand : ICommand
             summaryData);
     }
 
-    // ── B6: Filter parsing helpers ──────────────────────────
-
-    private static List<ReportClosedByType>? ParseClosedByFilter(string? filter)
-    {
-        if (string.IsNullOrWhiteSpace(filter))
-        {
-            return null;
-        }
-
-        var result = new List<ReportClosedByType>();
-        foreach (string part in filter.Split(','))
-        {
-            string trimmed = part.Trim().ToUpperInvariant();
-            ReportClosedByType? matched = trimmed switch
-            {
-                "TP" or "TAKE_PROFIT" => ReportClosedByType.TAKE_PROFIT,
-                "SL" or "STOP_LOSS" => ReportClosedByType.STOP_LOSS,
-                "TS" or "TRAILING_STOP" => ReportClosedByType.TRAILING_STOP,
-                "LIQ" or "LIQUIDATION" => ReportClosedByType.LIQUIDATION,
-                "PANIC" or "PANIC_SELL" => ReportClosedByType.PANIC_SELL,
-                "AUTO" or "AUTO_STOP" => ReportClosedByType.AUTO_STOP,
-                "MARKET" => ReportClosedByType.MARKET,
-                "LIMIT" => ReportClosedByType.LIMIT,
-                "FUNDING" or "FUNDING_FEE" => ReportClosedByType.FUNDING_FEE,
-                "LICENSE" or "LICENSE_AUTO_STOP" => ReportClosedByType.LICENSE_AUTO_STOP,
-                _ => (ReportClosedByType?)null
-            };
-            if (matched.HasValue)
-            {
-                result.Add(matched.Value);
-            }
-        }
-        return result.Count > 0 ? result : null;
-    }
-
-    private static List<MarketType>? ParseMarketTypeFilter(string? filter)
-    {
-        if (string.IsNullOrWhiteSpace(filter))
-        {
-            return null;
-        }
-
-        var result = new List<MarketType>();
-        foreach (string part in filter.Split(','))
-        {
-            if (Enum.TryParse<MarketType>(part.Trim(), true, out MarketType mt))
-            {
-                result.Add(mt);
-            }
-        }
-        return result.Count > 0 ? result : null;
-    }
-
-    private static List<OrderSideType>? ParseOrderSideFilter(string? filter)
-    {
-        if (string.IsNullOrWhiteSpace(filter))
-        {
-            return null;
-        }
-
-        var result = new List<OrderSideType>();
-        foreach (string part in filter.Split(','))
-        {
-            if (Enum.TryParse<OrderSideType>(part.Trim(), true, out OrderSideType st))
-            {
-                result.Add(st);
-            }
-        }
-        return result.Count > 0 ? result : null;
-    }
-
-    private static TradeModeType ParseTradeModeType(string? filter)
-    {
-        if (string.IsNullOrWhiteSpace(filter))
-        {
-            return TradeModeType.UNKNOWN;
-        }
-
-        return filter.Trim().ToUpperInvariant() switch
-        {
-            "REAL" => TradeModeType.REAL,
-            "EMULATED" or "EMU" => TradeModeType.EMULATED,
-            _ => TradeModeType.UNKNOWN
-        };
-    }
-
     // ── Helpers ──────────────────────────────────────────────
 
     private CoreConnection? ResolveConnection(string? profileName)
@@ -847,16 +774,17 @@ public sealed class ReportsCommand : ICommand
             return CommandResult.Fail(dateError, "invalid_date");
         }
 
-        List<ReportClosedByType>? closedByList = ParseClosedByFilter(closedByFilter);
-        List<MarketType>? marketTypes = ParseMarketTypeFilter(marketTypeFilter);
-        List<OrderSideType>? orderSideTypes = ParseOrderSideFilter(sideFilter);
-        TradeModeType tradeModeType = ParseTradeModeType(tradeModeFilter);
+        if (!Core.ReportFilterParser.TryParse(closedByFilter, marketTypeFilter, sideFilter, tradeModeFilter,
+                out Core.ReportFilters filters, out string? filterCode, out string? filterError))
+        {
+            return CommandResult.Fail(filterError!, filterCode);
+        }
 
         string? buildWarning = conn.CoreStatusStore.BuildMismatchWarning();
 
         ReportListData? reportList = conn.RequestReports(
             unixFrom, unixTo, symbolFilter, algoFilter, sigFilter,
-            false, excludeEmulated, closedByList, marketTypes, orderSideTypes, tradeModeType);
+            false, excludeEmulated, filters.ClosedBy, filters.Markets, filters.Sides, filters.Mode);
 
         if (reportList == null)
         {
@@ -936,10 +864,11 @@ public sealed class ReportsCommand : ICommand
             return CommandResult.Fail(dateError, "invalid_date");
         }
 
-        List<ReportClosedByType>? closedByList = ParseClosedByFilter(closedByFilter);
-        List<MarketType>? marketTypes = ParseMarketTypeFilter(marketTypeFilter);
-        List<OrderSideType>? orderSideTypes = ParseOrderSideFilter(sideFilter);
-        TradeModeType tradeModeType = ParseTradeModeType(tradeModeFilter);
+        if (!Core.ReportFilterParser.TryParse(closedByFilter, marketTypeFilter, sideFilter, tradeModeFilter,
+                out Core.ReportFilters filters, out string? filterCode, out string? filterError))
+        {
+            return CommandResult.Fail(filterError!, filterCode);
+        }
 
         IReadOnlyList<CoreConnection> connections = _manager.GetAll();
         var reportsByServer = new System.Collections.Concurrent.ConcurrentDictionary<string, List<ReportData>>();
@@ -965,7 +894,7 @@ public sealed class ReportsCommand : ICommand
             }
             ReportListData? reportList = c.RequestReports(
                 unixFrom, unixTo, symbolFilter, algoFilter, sigFilter,
-                false, excludeEmulated, closedByList, marketTypes, orderSideTypes, tradeModeType);
+                false, excludeEmulated, filters.ClosedBy, filters.Markets, filters.Sides, filters.Mode);
             string? warning = c.CoreStatusStore.BuildMismatchWarning();
             if (warning != null)
             {
@@ -1126,14 +1055,15 @@ public sealed class ReportsCommand : ICommand
             return CommandResult.Fail(dateError, "invalid_date");
         }
 
-        List<ReportClosedByType>? closedByList = ParseClosedByFilter(closedByFilter);
-        List<MarketType>? marketTypes = ParseMarketTypeFilter(marketTypeFilter);
-        List<OrderSideType>? orderSideTypes = ParseOrderSideFilter(sideFilter);
-        TradeModeType tradeModeType = ParseTradeModeType(tradeModeFilter);
+        if (!Core.ReportFilterParser.TryParse(closedByFilter, marketTypeFilter, sideFilter, tradeModeFilter,
+                out Core.ReportFilters filters, out string? filterCode, out string? filterError))
+        {
+            return CommandResult.Fail(filterError!, filterCode);
+        }
 
         ReportListData? reportList = conn.RequestReports(
             unixFrom, unixTo, symbolFilter, algoFilter, sigFilter,
-            false, excludeEmulated, closedByList, marketTypes, orderSideTypes, tradeModeType);
+            false, excludeEmulated, filters.ClosedBy, filters.Markets, filters.Sides, filters.Mode);
 
         string? buildWarning = conn.CoreStatusStore.BuildMismatchWarning();
         if (reportList == null)
@@ -1228,10 +1158,11 @@ public sealed class ReportsCommand : ICommand
             return CommandResult.Fail(dateError, "invalid_date");
         }
 
-        List<ReportClosedByType>? closedByList = ParseClosedByFilter(closedByFilter);
-        List<MarketType>? marketTypes = ParseMarketTypeFilter(marketTypeFilter);
-        List<OrderSideType>? orderSideTypes = ParseOrderSideFilter(sideFilter);
-        TradeModeType tradeModeType = ParseTradeModeType(tradeModeFilter);
+        if (!Core.ReportFilterParser.TryParse(closedByFilter, marketTypeFilter, sideFilter, tradeModeFilter,
+                out Core.ReportFilters filters, out string? filterCode, out string? filterError))
+        {
+            return CommandResult.Fail(filterError!, filterCode);
+        }
 
         IReadOnlyList<CoreConnection> connections = _manager.GetAll();
         Dictionary<string, List<ReportData>> reportsByServer =
@@ -1251,7 +1182,7 @@ public sealed class ReportsCommand : ICommand
 
             ReportListData? reportList = c.RequestReports(
                 unixFrom, unixTo, symbolFilter, algoFilter, sigFilter,
-                false, excludeEmulated, closedByList, marketTypes, orderSideTypes, tradeModeType);
+                false, excludeEmulated, filters.ClosedBy, filters.Markets, filters.Sides, filters.Mode);
             string? warning = c.CoreStatusStore.BuildMismatchWarning();
             if (warning != null)
             {
@@ -1510,6 +1441,7 @@ public sealed class ReportsCommand : ICommand
         tradeModeFilter = null;
         filePath = null;
 
+        string? unknownPeriod = null;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i].ToLowerInvariant();
@@ -1558,7 +1490,16 @@ public sealed class ReportsCommand : ICommand
                 case "--all":
                     // Handled at dispatch level
                     break;
+                default:
+                    if (!a.StartsWith("--", StringComparison.Ordinal)) { unknownPeriod ??= args[i]; }
+                    break;
             }
+        }
+
+        if (unknownPeriod != null)
+        {
+            dateError = Core.ReportDateRangeResolver.UnknownPeriod(unknownPeriod);
+            return;
         }
 
         if (!Core.ReportDateRangeResolver.TryResolve(period, fromArg, toArg, DateTime.UtcNow,
