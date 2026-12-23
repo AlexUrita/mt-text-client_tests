@@ -17,6 +17,9 @@ Live 2026-12-23 (binance / bybit / okx servers):
 - Closing exactly 50% of a position with one TP/SL splits the TP/SL and closes one part, so the half that stays keeps a TP/SL of the right size (`Method: TPSL_SPLIT`). Any other share, or a split that is not possible, uses the reduce-only order and the warning.
 - `mt_orders_cancel_all` with `symbol` cancelled nothing: the core matches lower-case pairs only, and binance / okx still answered OK. The pair is now sent in lower case, and the orders are read back before success is reported.
 - `mt_orders_close_by_tpsl` with several TP/SLs on the same side no longer advises passing a side; it names the ways that work (`multiple_tpsl`).
+- `mt_orders_split` without `percentage` used 50, which put the second part's stop loss about 60% below the price. The default is now 0.01, about one tick.
+- `mt_tpsl_panic` on one of several TP/SLs reported a failure after closing its part, because the rest of the position was still open. It now compares the size before and after, and ignores a position on the other side.
+- `mt_tpsl_panic` / `panic_many`: a close the core accepted but has not finished is reported as probably still closing (`StillClosing` counts them) instead of "No row closed".
 
 ### Notifications: the text, not only the name
 

@@ -824,10 +824,10 @@ public sealed class TPSLCommand : ICommand
         CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
         if (conn == null) return error!;
 
-        var panicResult = PanicSingle(conn, tpslId);
+        var panicResult = PanicSingle(conn, tpslId, out _);
         return panicResult.Success
             ? CommandResult.Ok(
-                $"[{conn.Name}] TPSL panic {tpslId}: {panicResult.NotificationCode}",
+                $"[{conn.Name}] TPSL panic {tpslId}: {panicResult.NotificationCode} — {panicResult.Message.Trim()}",
                 new { Server = conn.Name, Id = tpslId, panicResult.NotificationCode, panicResult.Message })
             : CommandResult.Fail(
                 $"[{conn.Name}] TPSL panic {tpslId} failed: {panicResult.NotificationCode} — {panicResult.Message}",
@@ -859,7 +859,7 @@ public sealed class TPSLCommand : ICommand
 
         var rows = new List<object>();
         var rowNotes = new List<string>();
-        int ok = 0, fail = 0;
+        int ok = 0, fail = 0, closing = 0;
         for (int i = 1; i < args.Count; i++)
         {
             if (!long.TryParse(args[i], out long id))
@@ -869,7 +869,8 @@ public sealed class TPSLCommand : ICommand
                 fail++;
                 continue;
             }
-            var r = PanicSingle(conn, id, verifyTimeoutMs: 3_000);
+            var r = PanicSingle(conn, id, out bool stillClosing, verifyTimeoutMs: 3_000);
+            if (stillClosing) { closing++; }
             if (r.Success) ok++; else fail++;
             rows.Add(new { id, success = r.Success, r.NotificationCode, r.Message });
             rowNotes.Add($"{id}: {r.NotificationCode} — {r.Message}");
@@ -877,11 +878,17 @@ public sealed class TPSLCommand : ICommand
 
         int total = args.Count - 1;
         string summary = $"[{conn.Name}] TPSL panic-many: {ok} succeeded, {fail} failed (of {total}).";
-        var data = new { Server = conn.Name, Ok = ok, Failed = fail, Results = rows };
+        if (closing > 0)
+        {
+            // Live 2026-12-23: an accepted panic took up to 26 s to close (bybit).
+            summary += $" {closing} of the failed: accepted by the core and probably still closing — " +
+                "read `account positions` before retrying.";
+        }
+        var data = new { Server = conn.Name, Ok = ok, Failed = fail, StillClosing = closing, Results = rows };
         if (ok == 0)
         {
             return CommandResult.Fail(
-                $"{summary} No row closed. {string.Join("; ", rowNotes)}",
+                $"{summary}{(closing > 0 ? string.Empty : " No row closed.")} {string.Join("; ", rowNotes)}",
                 "panic_failed", data);
         }
         return CommandResult.Ok(summary, data);
@@ -894,8 +901,9 @@ public sealed class TPSLCommand : ICommand
     /// the lookup fails with a "subscribe first" diagnostic.
     /// </summary>
     private static (bool Success, string NotificationCode, string Message) PanicSingle(
-        CoreConnection conn, long tpslId, int verifyTimeoutMs = 6_000)
+        CoreConnection conn, long tpslId, out bool stillClosing, int verifyTimeoutMs = 6_000)
     {
+        stillClosing = false;
         if (!TpslBookRead.TryRead(conn, 3_000))
         {
             return (false, "READ_FAILED",
@@ -923,6 +931,7 @@ public sealed class TPSLCommand : ICommand
         // Short ack timeout: the PanicSellNotificationData ack is version-fragile.
         // Panic MARKET-closes the underlying position, which removes the TPSL
         // entry from the book — that disappearance is the version-robust proof.
+        decimal? openBefore = conn.ForceRefreshAccount(3_000) ? OpenAmount(conn, tpsl) : null;
         NotificationMessageData? result = conn.PanicSellTpsl(tpslId, timeoutMs: 4_000);
         (bool gone, bool anyRead) = WaitForTpslGone(conn, tpslId, verifyTimeoutMs, 750);
         if (gone)
@@ -931,18 +940,24 @@ public sealed class TPSLCommand : ICommand
             // closed: the same entry disappears when only its bracket is
             // removed. Read the position book; an open match wins over a
             // failed read, and a failed read never counts as closed.
-            bool positionRead = conn.ForceRefreshAccount(3_000);
-            int openMatches = 0;
-            foreach (PositionSnapshot p in conn.AccountStore.GetPositions(openOnly: true))
+            // One position can carry several TPSLs (one per order, or parts of a split):
+            // closing this one leaves the rest open, so compare the size before and after.
+            // The position can shrink a little later than its TPSL goes.
+            decimal openAfter = 0m;
+            PositionCloseState close = PositionCloseState.ReadFailed;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
             {
-                if (string.Equals(p.Symbol, tpsl.Symbol, StringComparison.OrdinalIgnoreCase)
-                    && p.MarketType == tpsl.MarketType)
+                bool positionRead = conn.ForceRefreshAccount(3_000);
+                openAfter = OpenAmount(conn, tpsl);
+                close = PositionCloseEvidence.Classify(positionRead, openBefore, openAfter, (decimal)tpsl.Qty);
+                if (close == PositionCloseState.Closed || sw.ElapsedMilliseconds >= verifyTimeoutMs)
                 {
-                    openMatches++;
+                    break;
                 }
+                System.Threading.Thread.Sleep(500);
             }
 
-            PositionCloseState close = PositionCloseEvidence.Classify(positionRead, openMatches);
             if (close == PositionCloseState.StillOpen)
             {
                 return (false, "UNCONFIRMED",
@@ -955,6 +970,13 @@ public sealed class TPSLCommand : ICommand
                 return (false, "UNCONFIRMED",
                     $"TPSL {tpslId} is gone, but the position-book read did not complete — the close " +
                     "is not independently verified; re-check `account positions`");
+            }
+
+            if (openAfter > 0m)
+            {
+                return (true, result != null && result.IsOk ? result.notificationCode.ToString() : "VERIFIED",
+                    FormattableString.Invariant(
+                        $"closed {tpsl.Qty} of {openBefore} {tpsl.Symbol}; {openAfter} stay open (other TPSLs or none)"));
             }
 
             return result != null && result.IsOk
@@ -973,9 +995,34 @@ public sealed class TPSLCommand : ICommand
             return (false, "UNCONFIRMED",
                 "no wire ack and TPSL still present after verify window — re-check `tpsl list`");
         }
+        if (result.IsOk)
+        {
+            stillClosing = true;
+            return (false, "UNCONFIRMED",
+                "accepted by the core, but the TPSL is still present — probably still closing, which can take " +
+                "up to a minute; read `account positions` before retrying");
+        }
         return (false, "UNCONFIRMED",
             $"wire ack {result.notificationCode} ({result.msgString ?? "no message"}), but the TPSL is " +
             "still present after the verify window — not confirmed closed; re-check `tpsl list`");
+    }
+
+    /// <summary>Open size on the side this TPSL closes: a SELL exits a long, a BUY a short.
+    /// One-way accounts report BOTH, with a negative amount for a short.</summary>
+    private static decimal OpenAmount(CoreConnection conn, TPSLPositionSnapshot tpsl)
+    {
+        decimal total = 0m;
+        foreach (PositionSnapshot p in conn.AccountStore.GetPositions(openOnly: true))
+        {
+            if (string.Equals(p.Symbol, tpsl.Symbol, StringComparison.OrdinalIgnoreCase)
+                && p.MarketType == tpsl.MarketType
+                && PartialClose.ClosingSide(p.PositionSide, p.Amount) == tpsl.Side)
+            {
+                total += Math.Abs(p.Amount);
+            }
+        }
+
+        return total;
     }
 
     // ── Book-verified confirmation ───────────────────────────────────────

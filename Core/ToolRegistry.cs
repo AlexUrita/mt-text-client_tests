@@ -1424,7 +1424,7 @@ public static class ToolRegistry
             "Split an order into multiple smaller orders.",
             Prop("client_order_id", "string", "Client order ID to split", true),
             Prop("count", "string", "Number of parts to split into"),
-            Prop("percentage", "string", "Percentage distribution per split"),
+            Prop("percentage", "string", "Price distance between the parts, in percent (default 0.01, about one tick). It also moves the later parts' stop loss away: 50 puts it far from the first one"),
             Prop("market", "string", "Market type (FUTURES/SPOT)"),
             Prop("profile", "string", "Target server profile"));
         yield return Tool("mt_fund_transfer",

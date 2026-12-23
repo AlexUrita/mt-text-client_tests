@@ -246,6 +246,8 @@ public sealed class TpslReadEvidenceUnitTests
         result.Success.Should().BeFalse();
         result.Code.Should().Be("panic_failed");
         result.Message.Should().Contain("still present");
+        result.Message.Should().Contain("probably still closing");
+        result.Message.Should().NotContain("No row closed");
     }
 
     [Fact]
