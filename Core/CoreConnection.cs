@@ -1270,12 +1270,15 @@ public sealed class CoreConnection : IDisposable
         ExchangeType exchangeType, MarketType marketType, string? symbol = null, int timeoutMs = 10_000)
     {
         if (_udpClient == null) { return null; }
+        // The core keys its order book by lower-case symbol (as for PanicSell). An
+        // upper-case one matches nothing, and binance / okx still answer OK.
+        string wireSymbol = NormalizePanicSellSymbol(symbol ?? string.Empty);
         return SendAndAwaitNotification<OrderCancelListNotificationData>(
             send: () => _udpClient.SendCancelOrderListRequest(
                 exchangeType,
                 cancelAll: string.IsNullOrEmpty(symbol),
                 new OrderListData(),
-                symbol ?? "",
+                wireSymbol,
                 marketType,
                 NetworkMessagePriority.HIGH),
             build: n => new NotificationMessageData

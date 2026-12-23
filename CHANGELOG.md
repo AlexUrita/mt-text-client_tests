@@ -9,6 +9,14 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Orders: partial close and cancel for one pair
+
+Live 2026-12-23 (binance / bybit / okx servers):
+- `mt_orders_close` with `percentage` below 100 closed the whole position and reported "CLOSED 50%": the core ignores the percentage. It now sends a reduce-only market order for that share, rounded down to the pair's size step, and reports the size left. A share below the smallest order size is refused (`close_size_too_small`).
+- The core keeps the TP/SL at the old size after a partial close (binance also drops the TP order). The reply carries a warning and `TpslQuantity`.
+- `mt_orders_cancel_all` with `symbol` cancelled nothing: the core matches lower-case pairs only, and binance / okx still answered OK. The pair is now sent in lower case, and the orders are read back before success is reported.
+- `mt_orders_close_by_tpsl` with several TP/SLs on the same side no longer advises passing a side; it names the ways that work (`multiple_tpsl`).
+
 ### Notifications: the text, not only the name
 
 `mt_notifications_list` showed each notification as its name twice (`AutoStop | AutoStop`). It now adds the core's text, written by the vendor converter: for an auto-stop the reason, the limit, the balance and how many algorithms were stopped or paused and until when. That is the only sign of a pause, because a paused algorithm still reads as running. The name stays in front of the text. `data.Items` lists time, type and full message, newest first.
