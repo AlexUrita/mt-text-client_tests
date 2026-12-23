@@ -1244,6 +1244,7 @@ public static class ToolRegistry
             Prop("change_value",    "number",  "Change-value (only for PERCENTAGE_CHANGE / VALUE_CHANGE)"),
             Prop("alert_id",        "integer", "Existing alert id to update (omit/0 for create)"),
             Prop("repeat_type",     "string",  "ONLY_ONCE | EVERY_TIME (default ONLY_ONCE)", false, choices: new[] { "ONLY_ONCE", "EVERY_TIME" }),
+            Prop("trigger_key",     "string",  "Key that triggers with an ALERT_TRIGGER condition match on. Omit on update to keep the current key; empty removes it"),
             Prop("profile",         "string",  "Target server profile"));
         yield return Tool("mt_alerts_delete",
             "Delete alert(s) by id, or delete ALL alerts on the profile. Requires confirm=true.",

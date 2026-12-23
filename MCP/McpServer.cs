@@ -3803,6 +3803,7 @@ public sealed class McpServer
         double  changeVal = arguments["change_value"]?.Value<double>() ?? 0;
         long    alertId   = arguments["alert_id"]?.Value<long?>() ?? 0;
         string? repeatStr = arguments["repeat_type"]?.Value<string>() ?? "ONLY_ONCE";
+        string? triggerKey = arguments["trigger_key"]?.Value<string>();
 
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(symbol) ||
             string.IsNullOrEmpty(marketStr) || string.IsNullOrEmpty(condStr))
@@ -3839,6 +3840,22 @@ public sealed class McpServer
             repeatFrequency = 0,
             bufferPercentage = 0,
         };
+        // A save replaces the whole alert: an update that does not name a trigger key
+        // must send the current one back, and refuse when it cannot be read.
+        MTShared.Network.AlertInfoData? existingAlert = null;
+        if (alertId > 0 && triggerKey == null)
+        {
+            if (!ReadBackAlert(conn, name, symbol, alertId, 0, out _, out _) ||
+                !conn.AlertStore.TryGet(alertId, out existingAlert))
+            {
+                return new JObject
+                {
+                    ["error"] = $"alert_not_found: alert {alertId} is not in the alert list, so its trigger key cannot be kept; " +
+                        "nothing was sent. Check mt_alerts_list, or pass trigger_key",
+                };
+            }
+        }
+
         var alert = new MTShared.Network.AlertInfoData
         {
             isRunning = true,
@@ -3848,7 +3865,7 @@ public sealed class McpServer
             symbol = symbol,
             condition = condition,
             options = options,
-            trigger = new MTShared.Structs.TriggerInfoData(),
+            trigger = AlertTrigger.Resolve(triggerKey, existingAlert),
             lastAlertTime = 0,
         };
 
@@ -3888,7 +3905,7 @@ public sealed class McpServer
                 ["name"] = name, ["symbol"] = symbol, ["market_type"] = marketType.ToString(),
                 ["condition_type"] = condType.ToString(), ["direction"] = dirType.ToString(),
                 ["ref_price"] = refPrice, ["change_value"] = changeVal, ["alert_id_in"] = alertId,
-                ["alert_id"] = savedId,
+                ["alert_id"] = savedId, ["trigger_key"] = alert.trigger.key ?? string.Empty,
             },
         };
     }
