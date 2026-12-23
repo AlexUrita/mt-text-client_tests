@@ -116,6 +116,7 @@ public sealed class AlertsCommand : ICommand
                 symbol = alert.symbol,
                 marketType = alert.marketType.ToString(),
                 isRunning = alert.isRunning,
+                triggerKey = alert.trigger.isEnabled ? alert.trigger.key : string.Empty,
                 condition = alert.condition.type.ToString(),
                 refPrice = alert.condition.type == MTShared.Types.AlertConditionType.PERCENTAGE_CHANGE
                     ? alert.condition.percentageChange.refPrice

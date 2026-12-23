@@ -9,6 +9,12 @@ Versions follow [SemVer](https://semver.org).
 
 ## Unreleased
 
+### Alerts: trigger key
+
+- `mt_alerts_save` has a new `trigger_key`, so an alert can start a saved trigger with an `ALERT_TRIGGER` condition. The client always sent an empty trigger before.
+- Changing an alert without `trigger_key` keeps its current key; before, it was erased. If the alert is not in the alert list, nothing is sent (`alert_not_found`).
+- `mt_alerts_list` shows `triggerKey`.
+
 ### Orders: partial close and cancel for one pair
 
 Live 2026-12-23 (binance / bybit / okx servers):
