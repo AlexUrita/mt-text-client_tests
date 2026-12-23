@@ -374,12 +374,6 @@ public sealed class OrdersCommand : ICommand
 
     private CommandResult ClosePosition(string[] args, string? targetProfile, bool confirmed)
     {
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null)
-        {
-            return error!;
-        }
-
         if (args.Length < 1)
         {
             return CommandResult.Fail("Usage: orders close <symbol> [percentage] --confirm\n  percentage: 0-100, default 100");
@@ -387,10 +381,21 @@ public sealed class OrdersCommand : ICommand
 
         string? symbol = args[0].ToUpperInvariant();
         double percentage = 100.0;
-        if (args.Length >= 2 && double.TryParse(args[1], System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out double pct))
+        if (args.Length >= 2)
         {
-            percentage = pct;
+            // A percentage that cannot be read used to close the whole position.
+            if (!OrderArgParser.TryParseSharePercent(args[1], out decimal pct,
+                    out string? pctCode, out string? pctError))
+            {
+                return CommandResult.Fail(OrderArgParser.FormatError(pctCode, pctError), pctCode);
+            }
+            percentage = (double)pct;
+        }
+
+        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
+        if (conn == null)
+        {
+            return error!;
         }
 
         // Find position from AccountStore
@@ -635,6 +640,13 @@ public sealed class OrdersCommand : ICommand
                     "or pass a decimal limit price.",
                     "invalid_price");
             }
+            if (parsedPrice < 0)
+            {
+                // A negative price used to read as "no price", i.e. a MARKET order.
+                return CommandResult.Fail(
+                    $"invalid_price: '{args[3]}' is negative. Omit the price for a MARKET order.",
+                    "invalid_price");
+            }
             price = parsedPrice;
             nextArg = 4;
         }
@@ -716,11 +728,21 @@ public sealed class OrdersCommand : ICommand
             else if (args[i].Equals("--client-order-id", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
                 clientOrderIdOverride = args[++i];
+                if (!OrderArgParser.IsValidClientOrderId(clientOrderIdOverride))
+                {
+                    return CommandResult.Fail(
+                        OrderArgParser.DescribeInvalidClientOrderId(clientOrderIdOverride),
+                        "invalid_client_order_id");
+                }
             }
             else if (args[i].Equals("--tp-percent", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                float.TryParse(args[++i], System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out tpPercent);
+                if (!OrderArgParser.TryParseDistancePercent(args[++i], "invalid_tp_percent", side == OrderSideType.SELL,
+                        out decimal tpPctValue, out string? tpPctCode, out string? tpPctError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(tpPctCode, tpPctError), tpPctCode);
+                }
+                tpPercent = (float)tpPctValue;
             }
             else if (args[i].Equals("--tp-type", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
@@ -732,8 +754,12 @@ public sealed class OrdersCommand : ICommand
             }
             else if (args[i].Equals("--sl-percent", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                float.TryParse(args[++i], System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out slPercent);
+                if (!OrderArgParser.TryParseDistancePercent(args[++i], "invalid_sl_percent", side == OrderSideType.BUY,
+                        out decimal slPctValue, out string? slPctCode, out string? slPctError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(slPctCode, slPctError), slPctCode);
+                }
+                slPercent = (float)slPctValue;
             }
             else if (args[i].Equals("--sl-type", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
@@ -749,8 +775,12 @@ public sealed class OrdersCommand : ICommand
             }
             else if (args[i].Equals("--trailing-spread", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                float.TryParse(args[++i], System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out trailingSpread);
+                if (!OrderArgParser.TryParseDistancePercent(args[++i], "invalid_trailing_spread", true,
+                        out decimal spreadValue, out string? spreadCode, out string? spreadError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(spreadCode, spreadError), spreadCode);
+                }
+                trailingSpread = (float)spreadValue;
             }
             else if (args[i].StartsWith("--", StringComparison.Ordinal))
             {
@@ -762,6 +792,12 @@ public sealed class OrdersCommand : ICommand
                     "--client-order-id --tp-percent --tp-type --sl-percent --sl-type --trailing-stop --trailing-spread",
                     "invalid_argument");
             }
+        }
+
+        if (orderType == OrderType.LIMIT && price <= 0)
+        {
+            return CommandResult.Fail(
+                "invalid_price: a LIMIT order needs a price above 0.", "invalid_price");
         }
 
         // All argument validation passed — now it is safe to touch a connection.
@@ -1057,7 +1093,7 @@ public sealed class OrdersCommand : ICommand
 
         string? clientOrderId = args[0];
         if (!double.TryParse(args[1], System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out double newPrice) || newPrice <= 0)
+            System.Globalization.CultureInfo.InvariantCulture, out double newPrice) || !double.IsFinite(newPrice) || newPrice <= 0)
         {
             return CommandResult.Fail($"Invalid price: {args[1]}");
         }
@@ -1571,7 +1607,7 @@ public sealed class OrdersCommand : ICommand
 
         string? asset = args[0].ToUpperInvariant();
         if (!double.TryParse(args[1], System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out double amount) || amount <= 0)
+            System.Globalization.CultureInfo.InvariantCulture, out double amount) || !double.IsFinite(amount) || amount <= 0)
         {
             return CommandResult.Fail($"Invalid amount: {args[1]}");
         }
@@ -2033,12 +2069,6 @@ public sealed class OrdersCommand : ICommand
 
     private CommandResult SplitOrder(string[] args, string? targetProfile)
     {
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null)
-        {
-            return error!;
-        }
-
         if (args.Length < 1)
         {
             return CommandResult.Fail("Usage: orders split <client_order_id> [count] [percentage] [market]");
@@ -2049,14 +2079,34 @@ public sealed class OrdersCommand : ICommand
         float percentage = 50f;
         MarketType marketType = MarketType.FUTURES;
 
-        if (args.Length > 1) byte.TryParse(args[1], out count);
-        if (args.Length > 2) float.TryParse(args[2], out percentage);
+        if (args.Length > 1 && (!byte.TryParse(args[1], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out count) || count < 2))
+        {
+            return CommandResult.Fail(
+                $"invalid_count: '{args[1]}' is not a whole number from 2 to 255.", "invalid_count");
+        }
+        if (args.Length > 2)
+        {
+            if (!OrderArgParser.TryParseSharePercent(args[2], out decimal pct,
+                    out string? pctCode, out string? pctError))
+            {
+                return CommandResult.Fail(OrderArgParser.FormatError(pctCode, pctError), pctCode);
+            }
+            percentage = (float)pct;
+        }
         if (args.Length > 3)
         {
-            if (Enum.TryParse<MarketType>(args[3].ToUpperInvariant(), out MarketType mt))
+            if (!OrderArgParser.TryParseMarketType(args[3], out marketType,
+                    out string? mtCode, out string? mtError))
             {
-                marketType = mt;
+                return CommandResult.Fail(OrderArgParser.FormatError(mtCode, mtError), mtCode);
             }
+        }
+
+        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
+        if (conn == null)
+        {
+            return error!;
         }
 
         return SendWithTpslReadBack(conn, clientOrderId, $"[{conn.Name}] Split order {clientOrderId} into {count} parts",
@@ -2089,7 +2139,10 @@ public sealed class OrdersCommand : ICommand
         }
 
         string asset = args[1].ToUpperInvariant();
-        if (!double.TryParse(args[2], out double amount))
+        // Invariant and without thousands separators: "1,5" used to be read as 15.
+        if (!double.TryParse(args[2], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double amount)
+            || !double.IsFinite(amount) || amount <= 0)
         {
             return CommandResult.Fail($"Invalid amount: {args[2]}");
         }
@@ -2465,9 +2518,6 @@ public sealed class OrdersCommand : ICommand
                 "[--client-order-id <id>] --confirm");
         }
 
-        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
-        if (conn == null) return error!;
-
         string symbol = args[0].ToUpperInvariant();
         if (!Enum.TryParse<OrderSideType>(args[1].ToUpperInvariant(), out OrderSideType side))
         {
@@ -2485,35 +2535,56 @@ public sealed class OrdersCommand : ICommand
         {
             if (args[i].Equals("--market", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                Enum.TryParse(args[++i].ToUpperInvariant(), out marketType);
+                if (!OrderArgParser.TryParseMarketType(args[++i], out marketType,
+                        out string? mtCode, out string? mtError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(mtCode, mtError), mtCode);
+                }
             }
             else if (args[i].Equals("--position-side", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                if (Enum.TryParse<PositionSide>(args[++i].ToUpperInvariant(), out PositionSide ps))
+                if (!OrderArgParser.TryParsePositionSide(args[++i], out positionSide,
+                        out string? psCode, out string? psError))
                 {
-                    positionSide = ps;
-                    hasPositionSideOverride = true;
+                    return CommandResult.Fail(OrderArgParser.FormatError(psCode, psError), psCode);
                 }
+                hasPositionSideOverride = true;
             }
             else if (args[i].Equals("--tp", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                decimal.TryParse(args[++i], System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out tpPercent);
+                // An unreadable value used to become 0, which switches this leg OFF.
+                if (!OrderArgParser.TryParseDistancePercent(args[++i], "invalid_tp_percent", side == OrderSideType.SELL,
+                        out tpPercent, out string? tpCode, out string? tpError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(tpCode, tpError), tpCode);
+                }
             }
             else if (args[i].Equals("--sl", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                decimal.TryParse(args[++i], System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out slPercent);
+                // An unreadable value used to become 0, which switches this leg OFF.
+                if (!OrderArgParser.TryParseDistancePercent(args[++i], "invalid_sl_percent", side == OrderSideType.BUY,
+                        out slPercent, out string? slCode, out string? slError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(slCode, slError), slCode);
+                }
             }
             else if (args[i].Equals("--trailing-spread", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                if (decimal.TryParse(args[++i], System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out trailSpread))
-                    hasTrail = true;
+                if (!OrderArgParser.TryParseDistancePercent(args[++i], "invalid_trailing_spread", true,
+                        out trailSpread, out string? spreadCode, out string? spreadError))
+                {
+                    return CommandResult.Fail(OrderArgParser.FormatError(spreadCode, spreadError), spreadCode);
+                }
+                hasTrail = true;
             }
             else if (args[i].Equals("--client-order-id", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
                 clientOrderId = args[++i];
+                if (!OrderArgParser.IsValidClientOrderId(clientOrderId))
+                {
+                    return CommandResult.Fail(OrderArgParser.DescribeInvalidClientOrderId(clientOrderId),
+                        "invalid_client_order_id");
+                }
             }
         }
 
@@ -2522,6 +2593,9 @@ public sealed class OrdersCommand : ICommand
             return CommandResult.Fail(
                 "orders update-tpsl: at least one of --tp / --sl must be > 0 (otherwise there's nothing to update).");
         }
+
+        CoreConnection? conn = ResolveConnection(targetProfile, out CommandResult? error);
+        if (conn == null) return error!;
 
         // The server identifies the target order by the full identity
         // tuple in OrderRequestData (clientOrderId + parentClientOrderId +

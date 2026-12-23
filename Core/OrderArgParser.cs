@@ -32,6 +32,8 @@ public static class OrderArgParser
 
     public static readonly string[] OrderSideNames = { "BUY", "SELL" };
 
+    public static readonly string[] MarketTypeNames = { "FUTURES", "SPOT", "MARGIN", "DELIVERY" };
+
     public static string Describe(IReadOnlyList<string> allowed) => string.Join("|", allowed);
 
     /// <summary>True when the token is a bare number ("1", "-2", "+3.0").</summary>
@@ -117,11 +119,11 @@ public static class OrderArgParser
         string? raw, out OrderType value, out string? errorCode, out string? error)
         => TryParseNamed(raw, CloseByTpslOrderTypes, "invalid_order_type", "--order-type", out value, out errorCode, out error);
 
-    /// <summary>TPSL attach-side order type (tp_type / sl_type). Accepts the
-    /// full OrderType enum: the TPSL settings struct carries the enum itself.</summary>
+    /// <summary>TPSL attach-side order type (tp_type / sl_type): LIMIT or MARKET,
+    /// as documented. Other OrderType names are internal to the core.</summary>
     public static bool TryParseTpslOrderType(
         string? raw, string flag, out OrderType value, out string? errorCode, out string? error)
-        => TryParseNamed(raw, Enum.GetNames<OrderType>(), "invalid_order_type", flag, out value, out errorCode, out error);
+        => TryParseNamed(raw, PlaceOrderTypes, "invalid_order_type", flag, out value, out errorCode, out error);
 
     public static bool TryParseTimeInForce(
         string? raw, out TimeInForce value, out string? errorCode, out string? error)
@@ -137,7 +139,58 @@ public static class OrderArgParser
 
     public static bool TryParseMarketType(
         string? raw, out MarketType value, out string? errorCode, out string? error)
-        => TryParseNamed(raw, Enum.GetNames<MarketType>(), "invalid_market", "--market", out value, out errorCode, out error);
+        => TryParseNamed(raw, MarketTypeNames, "invalid_market", "--market", out value, out errorCode, out error);
+
+    /// <summary>A plain decimal number, '.' as the separator. "3,5" and "50%" are not numbers.</summary>
+    public static bool TryParseNumber(string? raw, out decimal value)
+        => decimal.TryParse(raw, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out value);
+
+    /// <summary>Share of a position or order: above 0, at most 100.</summary>
+    public static bool TryParseSharePercent(
+        string? raw, out decimal value, out string? errorCode, out string? error)
+    {
+        errorCode = null;
+        error = null;
+        if (TryParseNumber(raw, out value) && value > 0m && value <= 100m)
+        {
+            return true;
+        }
+
+        value = 0m;
+        errorCode = "invalid_percentage";
+        error = $"invalid_percentage: '{raw}' is not a number above 0 and up to 100.";
+        return false;
+    }
+
+    /// <summary>
+    /// TP / SL / trailing distance in percent. 0 means "off". A distance the
+    /// price can only reach by falling 100% (<paramref name="below100"/>) is refused.
+    /// Never falls back to 0: that would drop the protection without telling.
+    /// </summary>
+    public static bool TryParseDistancePercent(
+        string? raw, string code, bool below100, out decimal value, out string? errorCode, out string? error)
+    {
+        errorCode = null;
+        error = null;
+        if (TryParseNumber(raw, out value) && value >= 0m && (!below100 || value < 100m))
+        {
+            return true;
+        }
+
+        value = 0m;
+        errorCode = code;
+        error = $"{code}: '{raw}' is not a percentage of 0 or more{(below100 ? " and below 100" : string.Empty)}. " +
+                "Use '.' for decimals, without a % sign.";
+        return false;
+    }
+
+    /// <summary>Client order id: letters, digits, '-', '_', '.', up to 64 characters.</summary>
+    public static bool IsValidClientOrderId(string id)
+        => id.Length is > 0 and <= 64 && id.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.');
+
+    public static string DescribeInvalidClientOrderId(string id)
+        => $"invalid_client_order_id: '{id}' must be 1-64 letters, digits, '-', '_' or '.'.";
 
     /// <summary>Build the canonical failure text: "&lt;code&gt;: &lt;message&gt;".</summary>
     public static string FormatError(string? errorCode, string? error)

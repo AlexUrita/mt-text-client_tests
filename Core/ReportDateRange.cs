@@ -79,6 +79,13 @@ public static class ReportDateRangeResolver
             return true;
         }
 
+        if (!string.IsNullOrWhiteSpace(to))
+        {
+            // 'to' alone used to be dropped in favour of the period.
+            error = "invalid_from: 'to' needs a 'from' date as well.";
+            return false;
+        }
+
         string key = string.IsNullOrWhiteSpace(period) ? "24h" : period!.Trim().ToLowerInvariant();
         long toMs = new DateTimeOffset(now).ToUnixTimeMilliseconds();
         long fromMs;
@@ -107,14 +114,16 @@ public static class ReportDateRangeResolver
                 label = "last 90 days";
                 break;
             default:
-                error = $"invalid_period: '{period}' is not a supported period. " +
-                        $"Allowed: {string.Join("|", Periods)}.";
+                error = UnknownPeriod(period!);
                 return false;
         }
 
         range = new ReportDateRange(fromMs, toMs, label);
         return true;
     }
+
+    public static string UnknownPeriod(string period)
+        => $"invalid_period: '{period}' is not a supported period. Allowed: {string.Join("|", Periods)}.";
 
     /// <summary>
     /// Parse a date as UTC unless the text carries an explicit offset. A bare

@@ -1037,11 +1037,11 @@ public sealed class McpServer
             : $"Argument 'index' must be a non-negative integer (got '{text}'); rejected — use mt_autostops_list to find the index.";
     }
 
-    /// <summary>Decimal arguments that SanitizeNumeric lowers into the REPL line.</summary>
+    /// <summary>Decimal arguments of the order tools, checked before the REPL line is built.</summary>
     private static readonly string[] DECIMAL_ARGUMENTS = { "tp_percent", "sl_percent", "trailing_spread" };
 
     /// <summary>
-    /// PR #69 review point 5: SanitizeNumeric dropped every non-digit, so tp / sl "1,5"
+    /// PR #69 review point 5: the old number clean-up dropped every non-digit, so tp / sl "1,5"
     /// became 15. A decimal argument given as text must use '.' (invariant); anything
     /// else is refused instead of being reshaped into a different number.
     /// </summary>
@@ -1382,8 +1382,8 @@ public sealed class McpServer
                     ? $"orders cancel-all {arguments["symbol"]?.Value<string>()}{profileSuffix}{confirm}"
                     : $"orders cancel-all{profileSuffix}{confirm}",
             "mt_orders_close" =>
-                arguments.ContainsKey("percentage")
-                    ? $"orders close {arguments["symbol"]?.Value<string>() ?? ""} {arguments["percentage"]?.Value<string>()}{profileSuffix}{confirm}"
+                !string.IsNullOrEmpty(arguments["percentage"]?.Value<string>())
+                    ? $"orders close {arguments["symbol"]?.Value<string>() ?? ""} {ValueToken(arguments["percentage"]!.Value<string>()!)}{profileSuffix}{confirm}"
                     : $"orders close {arguments["symbol"]?.Value<string>() ?? ""}{profileSuffix}{confirm}",
             "mt_orders_close_all" => $"orders close-all{profileSuffix}{confirm}",
 
@@ -2110,35 +2110,28 @@ public sealed class McpServer
         string? market = arguments["market"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(market))
         {
-            string norm = market.Trim().ToUpperInvariant();
-            if (norm == "FUTURES" || norm == "SPOT" || norm == "MARGIN" || norm == "DELIVERY")
-                parts.Add($"--market {norm}");
+            parts.Add($"--market {ValueToken(market)}");
         }
 
         string? positionSide = arguments["position_side"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(positionSide))
         {
-            string norm = positionSide.Trim().ToUpperInvariant();
-            if (norm == "BOTH" || norm == "LONG" || norm == "SHORT")
-                parts.Add($"--position-side {norm}");
+            parts.Add($"--position-side {ValueToken(positionSide)}");
         }
 
         string? tp = arguments["take_profit_percent"]?.Value<string>();
-        if (!string.IsNullOrWhiteSpace(tp)) parts.Add($"--tp {tp.Trim()}");
+        if (!string.IsNullOrWhiteSpace(tp)) parts.Add($"--tp {ValueToken(tp)}");
 
         string? sl = arguments["stop_loss_percent"]?.Value<string>();
-        if (!string.IsNullOrWhiteSpace(sl)) parts.Add($"--sl {sl.Trim()}");
+        if (!string.IsNullOrWhiteSpace(sl)) parts.Add($"--sl {ValueToken(sl)}");
 
         string? trail = arguments["trailing_spread"]?.Value<string>();
-        if (!string.IsNullOrWhiteSpace(trail)) parts.Add($"--trailing-spread {trail.Trim()}");
+        if (!string.IsNullOrWhiteSpace(trail)) parts.Add($"--trailing-spread {ValueToken(trail)}");
 
         string? coid = arguments["client_order_id"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(coid))
         {
-            string safe = new string(coid.Where(c =>
-                char.IsLetterOrDigit(c) || c == '-' || c == '_' || c == '.').ToArray());
-            if (safe.Length > 0 && safe.Length <= 64)
-                parts.Add($"--client-order-id {safe}");
+            parts.Add($"--client-order-id {ValueToken(coid)}");
         }
 
         return string.Join(" ", parts) + profileSuffix + confirm;
@@ -2734,16 +2727,16 @@ public sealed class McpServer
         // Custom date range takes priority over period
         if (!string.IsNullOrEmpty(fromDate))
         {
-            parts.Add($"--from {fromDate}");
+            parts.Add($"--from {DateToken(fromDate)}");
         }
         else if (!string.IsNullOrEmpty(period))
         {
-            parts.Add(period);
+            parts.Add(ValueToken(period));
         }
 
         if (!string.IsNullOrEmpty(toDate))
         {
-            parts.Add($"--to {toDate}");
+            parts.Add($"--to {DateToken(toDate)}");
         }
 
         // Filters
@@ -2783,25 +2776,25 @@ public sealed class McpServer
         string? closedBy = arguments["closed_by"]?.Value<string>();
         if (!string.IsNullOrEmpty(closedBy))
         {
-            parts.Add($"--closed-by {closedBy}");
+            parts.Add($"--closed-by {ListToken(closedBy)}");
         }
 
         string? market = arguments["market"]?.Value<string>();
         if (!string.IsNullOrEmpty(market))
         {
-            parts.Add($"--market {market}");
+            parts.Add($"--market {ListToken(market)}");
         }
 
         string? side = arguments["side"]?.Value<string>();
         if (!string.IsNullOrEmpty(side))
         {
-            parts.Add($"--side {side}");
+            parts.Add($"--side {ListToken(side)}");
         }
 
         string? mode = arguments["mode"]?.Value<string>();
         if (!string.IsNullOrEmpty(mode))
         {
-            parts.Add($"--mode {mode}");
+            parts.Add($"--mode {ListToken(mode)}");
         }
 
         return string.Join(" ", parts) + profileSuffix;
@@ -2814,7 +2807,7 @@ public sealed class McpServer
         string? period = arguments["period"]?.Value<string>();
         if (!string.IsNullOrEmpty(period))
         {
-            parts.Add(period);
+            parts.Add(ValueToken(period));
         }
 
         string? symbol = arguments["symbol"]?.Value<string>();
@@ -2851,7 +2844,7 @@ public sealed class McpServer
         string? period = arguments["period"]?.Value<string>();
         if (!string.IsNullOrEmpty(period))
         {
-            parts.Add(period);
+            parts.Add(ValueToken(period));
         }
 
         string? symbol = arguments["symbol"]?.Value<string>();
@@ -2885,7 +2878,7 @@ public sealed class McpServer
         string? period = arguments["period"]?.Value<string>();
         if (!string.IsNullOrEmpty(period))
         {
-            parts.Add(period);
+            parts.Add(ValueToken(period));
         }
 
         string? symbol = arguments["symbol"]?.Value<string>();
@@ -2923,18 +2916,18 @@ public sealed class McpServer
         string? qty    = arguments["qty"]?.Value<string>();
         if (string.IsNullOrEmpty(symbol) || string.IsNullOrEmpty(side) || string.IsNullOrEmpty(qty))
             return null;
-        var parts = new List<string> { "orders place", symbol, side, qty };
+        var parts = new List<string> { "orders place", symbol, ValueToken(side), ValueToken(qty) };
 
         string? price = arguments["price"]?.Value<string>();
         if (!string.IsNullOrEmpty(price))
         {
-            parts.Add(price);
+            parts.Add(ValueToken(price));
         }
 
         string? orderType = arguments["type"]?.Value<string>();
         if (!string.IsNullOrEmpty(orderType))
         {
-            parts.Add($"--type {orderType}");
+            parts.Add($"--type {ValueToken(orderType)}");
         }
 
         bool reduceOnly = arguments["reduce_only"]?.Value<bool>() ?? false;
@@ -2946,7 +2939,7 @@ public sealed class McpServer
         string? positionSide = arguments["position_side"]?.Value<string>();
         if (!string.IsNullOrEmpty(positionSide))
         {
-            parts.Add($"--position-side {positionSide}");
+            parts.Add($"--position-side {ValueToken(positionSide)}");
         }
 
         bool emulated = arguments["emulated"]?.Value<bool>() ?? false;
@@ -2965,20 +2958,13 @@ public sealed class McpServer
         string? marketArg = arguments["market"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(marketArg))
         {
-            string norm = marketArg.Trim().ToUpperInvariant();
-            if (norm == "FUTURES" || norm == "SPOT" || norm == "MARGIN" || norm == "DELIVERY")
-                parts.Add($"--market {norm}");
+            parts.Add($"--market {ValueToken(marketArg)}");
         }
 
         string? coid = arguments["client_order_id"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(coid))
         {
-            // Reject any whitespace / newline / shell metachar; only allow id-safe runs.
-            // ConfirmGate / RequestSanitizer already strips \r\n upstream, but defence in depth.
-            string safe = new string(coid.Where(c =>
-                char.IsLetterOrDigit(c) || c == '-' || c == '_' || c == '.').ToArray());
-            if (safe.Length > 0 && safe.Length <= 64)
-                parts.Add($"--client-order-id {safe}");
+            parts.Add($"--client-order-id {ValueToken(coid)}");
         }
 
         // TPSL inline params — attached to OrderRequestData.takeProfitSettings /
@@ -2987,25 +2973,21 @@ public sealed class McpServer
         string? tpPercent = arguments["tp_percent"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(tpPercent))
         {
-            parts.Add($"--tp-percent {SanitizeNumeric(tpPercent)}");
+            parts.Add($"--tp-percent {ValueToken(tpPercent)}");
             string? tpType = arguments["tp_type"]?.Value<string>();
             if (!string.IsNullOrWhiteSpace(tpType))
             {
-                string norm = tpType.Trim().ToUpperInvariant();
-                if (norm == "LIMIT" || norm == "MARKET")
-                    parts.Add($"--tp-type {norm}");
+                parts.Add($"--tp-type {ValueToken(tpType)}");
             }
         }
         string? slPercent = arguments["sl_percent"]?.Value<string>();
         if (!string.IsNullOrWhiteSpace(slPercent))
         {
-            parts.Add($"--sl-percent {SanitizeNumeric(slPercent)}");
+            parts.Add($"--sl-percent {ValueToken(slPercent)}");
             string? slType = arguments["sl_type"]?.Value<string>();
             if (!string.IsNullOrWhiteSpace(slType))
             {
-                string norm = slType.Trim().ToUpperInvariant();
-                if (norm == "LIMIT" || norm == "MARKET")
-                    parts.Add($"--sl-type {norm}");
+                parts.Add($"--sl-type {ValueToken(slType)}");
             }
             bool trailing = arguments["trailing_stop"]?.Value<bool>() ?? false;
             if (trailing)
@@ -3013,29 +2995,33 @@ public sealed class McpServer
                 parts.Add("--trailing-stop");
                 string? trailSpread = arguments["trailing_spread"]?.Value<string>();
                 if (!string.IsNullOrWhiteSpace(trailSpread))
-                    parts.Add($"--trailing-spread {SanitizeNumeric(trailSpread)}");
+                    parts.Add($"--trailing-spread {ValueToken(trailSpread)}");
             }
         }
 
         return string.Join(" ", parts) + profileSuffix + confirm;
     }
 
-    /// <summary>Strip non-numeric characters so the CLI fragment can't be
-    /// hijacked through whitespace or shell metacharacters embedded in a
-    /// numeric MCP argument. Allows digits, '.', and a single leading '-'.</summary>
-    private static string SanitizeNumeric(string s)
+    /// <summary>
+    /// One MCP value as exactly one CLI token, so it cannot add flags, a
+    /// profile suffix or extra arguments. A character that is never part of a
+    /// valid value becomes '?', which the command then refuses. Nothing is
+    /// removed or replaced by a default: "3,5" must be refused, not become 35.
+    /// </summary>
+    private static string ValueToken(string value)
     {
-        var sb = new System.Text.StringBuilder();
-        bool sawDot = false;
-        for (int i = 0; i < s.Length && sb.Length < 16; i++)
-        {
-            char c = s[i];
-            if (char.IsDigit(c)) sb.Append(c);
-            else if (c == '.' && !sawDot) { sb.Append(c); sawDot = true; }
-            else if (c == '-' && sb.Length == 0) sb.Append(c);
-        }
-        return sb.Length == 0 ? "0" : sb.ToString();
+        string trimmed = value.Trim();
+        string token = new string(trimmed.Select(c =>
+            char.IsLetterOrDigit(c) || c is '.' or ',' or '%' or '+' or '-' or '_' or ':' or '/' ? c : '?').ToArray());
+        bool looksLikeFlag = token.StartsWith('-') && !(token.Length > 1 && (char.IsDigit(token[1]) || token[1] == '.'));
+        return token.Length == 0 || looksLikeFlag ? "?" + token : token;
     }
+
+    /// <summary>A comma list ("TP, SL") as one token.</summary>
+    private static string ListToken(string value) => ValueToken(value.Replace(" ", string.Empty));
+
+    /// <summary>A date with an optional time as one token: "2026-12-01 10:30" keeps its time.</summary>
+    private static string DateToken(string value) => ValueToken(value.Trim().Replace(' ', 'T'));
     #endregion
 
     #region JSON-RPC Helpers
@@ -3457,15 +3443,18 @@ public sealed class McpServer
         string algo       = arguments["algo"]?.Value<string>() ?? "";
         string sig        = arguments["sig"]?.Value<string>() ?? "";
         bool excludeEmu   = arguments["exclude_emulated"]?.Value<bool>() ?? false;
-        var closedBy      = ParseEnumList<MTShared.Types.ReportClosedByType>(arguments["closed_by"]?.Value<string>());
-        var marketTypes   = ParseEnumList<MTShared.Types.MarketType>(arguments["market"]?.Value<string>());
-        var orderSides    = ParseEnumList<MTShared.Types.OrderSideType>(arguments["side"]?.Value<string>());
-        var tradeMode     = ParseTradeMode(arguments["mode"]?.Value<string>());
+        if (!Core.ReportFilterParser.TryParse(
+                arguments["closed_by"]?.Value<string>(), arguments["market"]?.Value<string>(),
+                arguments["side"]?.Value<string>(), arguments["mode"]?.Value<string>(),
+                out Core.ReportFilters filters, out string? filterCode, out string? filterError))
+        {
+            return new JObject { ["error"] = filterError, ["code"] = filterCode };
+        }
         int maxRows       = Math.Clamp(arguments["max_rows"]?.Value<int>() ?? 200, 1, 5000);
 
         string filterSummary =
-            $"range={rangeLabel} fromMs={unixFrom} toMs={unixTo} sym={symbol} algo={algo} sig={sig} closedBy={closedBy.Count} " +
-            $"market={marketTypes.Count} side={orderSides.Count} mode={tradeMode} excludeEmu={excludeEmu} maxRows={maxRows}";
+            $"range={rangeLabel} fromMs={unixFrom} toMs={unixTo} sym={symbol} algo={algo} sig={sig} closedBy={filters.ClosedBy?.Count ?? 0} " +
+            $"market={filters.Markets?.Count ?? 0} side={filters.Sides?.Count ?? 0} mode={filters.Mode} excludeEmu={excludeEmu} maxRows={maxRows}";
 
         var entry = Core.ReportsRequestRegistry.Begin(profile ?? "(default)", filterSummary);
 
@@ -3475,10 +3464,10 @@ public sealed class McpServer
             reportList = conn.RequestReports(
                 unixFrom, unixTo, symbol, algo, sig,
                 includeMetrics: false, excludeEmulated: excludeEmu,
-                closedBy: closedBy.Count > 0 ? closedBy : null,
-                marketTypes: marketTypes.Count > 0 ? marketTypes : null,
-                orderSideTypes: orderSides.Count > 0 ? orderSides : null,
-                tradeModeType: tradeMode);
+                closedBy: filters.ClosedBy,
+                marketTypes: filters.Markets,
+                orderSideTypes: filters.Sides,
+                tradeModeType: filters.Mode);
         }
         catch (Exception ex)
         {
@@ -3714,26 +3703,6 @@ public sealed class McpServer
         }
         return (range.FromMs, range.ToMs, range.Label);
     }
-
-    private static List<T> ParseEnumList<T>(string? csv) where T : struct, Enum
-    {
-        var result = new List<T>();
-        if (string.IsNullOrWhiteSpace(csv)) return result;
-        foreach (var part in csv.Split(','))
-        {
-            if (string.IsNullOrWhiteSpace(part)) continue;
-            if (Enum.TryParse<T>(part.Trim(), true, out var v)) result.Add(v);
-        }
-        return result;
-    }
-
-    private static MTShared.Types.TradeModeType ParseTradeMode(string? mode)
-        => mode?.ToUpperInvariant() switch
-        {
-            "REAL"     => MTShared.Types.TradeModeType.REAL,
-            "EMULATED" => MTShared.Types.TradeModeType.EMULATED,
-            _          => MTShared.Types.TradeModeType.UNKNOWN,
-        };
 
     private static string CsvEscape(string? s)
     {
