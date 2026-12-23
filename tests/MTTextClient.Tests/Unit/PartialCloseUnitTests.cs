@@ -1,0 +1,50 @@
+using FluentAssertions;
+using MTShared.Types;
+using MTTextClient.Core;
+using MTTextClient.Tests.Infrastructure;
+using Xunit;
+
+namespace MTTextClient.Tests.Unit;
+
+/// <summary>Closing part of a position must never round up to more than was asked.</summary>
+[Trait("Category", TraitCategories.Unit)]
+public sealed class PartialCloseUnitTests
+{
+    [Theory]
+    [InlineData("12", "50", "1", "1", "6")]
+    [InlineData("-14.4", "50", "0.1", "0.1", "7.2")]
+    [InlineData("7", "50", "1", "1", "3")]
+    [InlineData("0.3", "33.3", "0", "0", "0.0999")]
+    public void Quantity_is_the_share_rounded_down_to_the_step(
+        string amount, string percent, string step, string min, string expected)
+    {
+        PartialClose.TryGetQuantity(D(amount), D(percent), D(step), D(min), out decimal qty, out _, out _)
+            .Should().BeTrue();
+        qty.Should().Be(D(expected));
+    }
+
+    [Theory]
+    [InlineData("1", "50", "1", "1")]
+    [InlineData("12", "10", "1", "5")]
+    public void Too_small_a_share_is_refused(string amount, string percent, string step, string min)
+    {
+        PartialClose.TryGetQuantity(D(amount), D(percent), D(step), D(min), out decimal qty, out string? code, out _)
+            .Should().BeFalse();
+        qty.Should().Be(0m);
+        code.Should().Be("close_size_too_small");
+    }
+
+    [Theory]
+    [InlineData(PositionSide.LONG, 5, OrderSideType.SELL)]
+    [InlineData(PositionSide.SHORT, -5, OrderSideType.BUY)]
+    [InlineData(PositionSide.SHORT, 5, OrderSideType.BUY)]
+    [InlineData(PositionSide.BOTH, 5, OrderSideType.SELL)]
+    [InlineData(PositionSide.BOTH, -5, OrderSideType.BUY)]
+    public void The_order_is_on_the_opposite_side(PositionSide side, int amount, OrderSideType expected)
+    {
+        PartialClose.ClosingSide(side, amount).Should().Be(expected);
+    }
+
+    private static decimal D(string text) =>
+        decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+}

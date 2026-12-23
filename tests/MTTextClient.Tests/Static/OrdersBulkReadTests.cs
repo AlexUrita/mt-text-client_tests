@@ -28,6 +28,19 @@ public sealed class OrdersBulkReadTests
     }
 
     [Fact]
+    public void CancelAll_for_one_pair_sends_lower_case_and_reads_the_orders_back()
+    {
+        string core = File.ReadAllText(Path.Combine(RepoPaths.Root, "Core", "CoreConnection.cs"));
+        Slice(core, "public NotificationMessageData? CancelAllOrders", "public NotificationMessageData? ClosePosition(")
+            .Should().Contain("NormalizePanicSellSymbol(",
+                because: "the core matches nothing for an upper-case pair, and binance / okx still answer OK");
+
+        string source = File.ReadAllText(Path.Combine(RepoPaths.Root, "Commands", "OrdersCommand.cs"));
+        Slice(source, "private CommandResult CancelAllOrders", "private CommandResult ClosePosition")
+            .Should().Contain("WaitForOrdersGone(", because: "the reply alone is no proof");
+    }
+
+    [Fact]
     public void CloseAll_requires_a_fresh_account_read_before_the_empty_answer()
     {
         string source = File.ReadAllText(Path.Combine(RepoPaths.Root, "Commands", "OrdersCommand.cs"));

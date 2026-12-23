@@ -300,6 +300,12 @@ public sealed class OrdersCommand : ICommand
                 "read_failed");
         }
         IReadOnlyList<OrderSnapshot>? activeOrders = conn.AccountStore.GetOrders(activeOnly: true);
+        if (symbol != null)
+        {
+            activeOrders = activeOrders
+                .Where(o => o.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
         int orderCount = activeOrders.Count;
 
         if (!confirmed)
@@ -315,7 +321,7 @@ public sealed class OrdersCommand : ICommand
         if (orderCount == 0)
         {
             return CommandResult.Ok(
-                $"[{conn.Name}] No active orders to cancel.",
+                $"[{conn.Name}] No active orders to cancel{(symbol != null ? $" for {symbol}" : "")}.",
                 new { Server = conn.Name, Symbol = symbol ?? "ALL", Action = "CANCEL_ALL", OrderCount = 0 });
         }
 
@@ -338,12 +344,28 @@ public sealed class OrdersCommand : ICommand
             NotificationMessageData? notification = conn.CancelAllOrders(
                 conn.Profile.Exchange, mt, symbol);
 
-            if (notification == null)
+            // One pair: the reply alone is no proof (binance / okx answered OK for a
+            // request that matched nothing), so look at the order book again.
+            int stillActive = symbol != null && (notification == null || notification.IsOk)
+                ? WaitForOrdersGone(conn, activeOrders.Where(o => o.MarketType == mt).ToList(), 5_000)
+                : 0;
+
+            if (stillActive > 0)
+            {
+                rejected++;
+                results.Add($"  {mt}: FAILED — {stillActive} order(s) for {symbol} are still active");
+            }
+            else if (stillActive < 0)
+            {
+                timedOut++;
+                results.Add($"  {mt}: sent, but the order list could not be read back");
+            }
+            else if (notification == null && symbol == null)
             {
                 timedOut++;
                 results.Add($"  {mt}: sent (timed out)");
             }
-            else if (notification.IsOk)
+            else if (notification == null || notification.IsOk)
             {
                 applied++;
                 results.Add($"  {mt}: CANCELLED ✓");
@@ -370,6 +392,32 @@ public sealed class OrdersCommand : ICommand
                 Action = "CANCEL_ALL",
                 MarketTypes = MarketTypesToStrings(marketTypes),
             });
+    }
+
+    /// <summary>
+    /// How many of <paramref name="targets"/> are still active, waiting up to
+    /// <paramref name="timeoutMs"/> for them to go; -1 when no order list arrived.
+    /// TP/SL orders are not counted: the core keeps them until their TPSL is cancelled.
+    /// </summary>
+    private static int WaitForOrdersGone(CoreConnection conn, IReadOnlyList<OrderSnapshot> targets, int timeoutMs)
+    {
+        var ids = new HashSet<string>(targets
+            .Where(o => !o.IsTakeProfit && !o.IsStopLoss)
+            .Select(o => o.ClientOrderId));
+        int left = -1;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (conn.ForceRefreshOrders(1_500))
+            {
+                left = conn.AccountStore.GetOrders(activeOnly: true).Count(o => ids.Contains(o.ClientOrderId));
+            }
+            if (left == 0 || sw.ElapsedMilliseconds >= timeoutMs)
+            {
+                return left;
+            }
+            System.Threading.Thread.Sleep(250);
+        }
     }
 
     private CommandResult ClosePosition(string[] args, string? targetProfile, bool confirmed)
@@ -425,6 +473,11 @@ public sealed class OrdersCommand : ICommand
                 $"  orders close {symbol} {percentage} --confirm");
         }
 
+        if (percentage < 100.0)
+        {
+            return ClosePartOfPosition(conn, position, symbol, (decimal)percentage);
+        }
+
         // Build PositionData from our snapshot — set ALL available fields
         var posData = new PositionData
         {
@@ -454,6 +507,102 @@ public sealed class OrdersCommand : ICommand
             ? CommandResult.Ok($"[{conn.Name}] {symbol} position: CLOSED {percentage}% ✓",
                 new { Server = conn.Name, Symbol = symbol, Percentage = percentage, Action = "CLOSE" })
             : CommandResult.Fail($"[{conn.Name}] Close {symbol} FAILED — {notification.notificationCode}: {notification}");
+    }
+
+    /// <summary>
+    /// Close part of a position with a reduce-only market order. The core's own
+    /// close request carries a percentage but ignores it and always closes the
+    /// whole position (live 2026-12-23 on binance, bybit and okx).
+    /// </summary>
+    private static CommandResult ClosePartOfPosition(
+        CoreConnection conn, PositionSnapshot position, string symbol, decimal percentage)
+    {
+        TradePairSnapshot? pair = conn.ExchangeInfoStore.GetTradePair(symbol, position.MarketType);
+        if (pair == null)
+        {
+            return CommandResult.Fail(
+                $"[{conn.Name}] pair_info_unavailable: no size step known for {symbol} ({position.MarketType}), " +
+                "so part of the position cannot be sized; nothing was sent.",
+                "pair_info_unavailable");
+        }
+
+        if (!PartialClose.TryGetQuantity(position.Amount, percentage, (decimal)pair.StepSize, (decimal)pair.MinQty,
+                out decimal qty, out string? code, out string? sizeError))
+        {
+            return CommandResult.Fail($"[{conn.Name}] {sizeError} Nothing was sent.", code);
+        }
+
+        OrderSideType side = PartialClose.ClosingSide(position.PositionSide, position.Amount);
+        NotificationMessageData? notification = conn.PlaceOrder(BuildOrderRequest(
+            conn.Profile.Exchange, position.MarketType, symbol, side, qty, price: 0,
+            position.PositionSide, reduceOnly: true, OrderType.MARKET, emulated: false, iceberg: false));
+
+        if (notification != null && !notification.IsOk)
+        {
+            return CommandResult.Fail($"[{conn.Name}] Close {symbol} FAILED — {notification.notificationCode}: {notification}");
+        }
+
+        // The position itself is the proof, not the reply.
+        decimal before = Math.Abs(position.Amount);
+        decimal remaining = before;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (conn.ForceRefreshAccount(1_500))
+            {
+                PositionSnapshot? now = conn.AccountStore.GetPositions(openOnly: true).FirstOrDefault(p =>
+                    p.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase)
+                    && p.MarketType == position.MarketType
+                    && p.PositionSide == position.PositionSide);
+                remaining = now == null ? 0m : Math.Abs(now.Amount);
+            }
+            if (remaining <= before - qty || sw.ElapsedMilliseconds >= 6_000)
+            {
+                break;
+            }
+            System.Threading.Thread.Sleep(250);
+        }
+
+        // The core does not shrink the TP/SL with the position (live 2026-12-23, all three
+        // venues; binance even drops the TP order), so say so instead of reporting a clean close.
+        bool tpslRead = TpslBookRead.TryRead(conn, 3_000);
+        decimal tpslQty = 0m;
+        if (tpslRead && conn.TPSLStore != null)
+        {
+            tpslQty = conn.TPSLStore.GetAll()
+                .Where(t => t.MarketType == position.MarketType && t.Side == side
+                    && t.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase))
+                .Sum(t => (decimal)t.Qty);
+        }
+        string? warning = !tpslRead
+            ? "the TP/SL list could not be read; check that it matches the size left (`tpsl list`)"
+            : tpslQty > remaining
+                ? $"the TP/SL still covers {tpslQty}, not the {remaining} left, and the exchange may have dropped or may refuse it; " +
+                  "check `orders list` and `tpsl list`, or close the rest"
+                : null;
+
+        var data = new
+        {
+            Server = conn.Name,
+            Symbol = symbol,
+            Percentage = percentage,
+            Quantity = qty,
+            Remaining = remaining,
+            TpslQuantity = tpslRead ? tpslQty : (decimal?)null,
+            Warning = warning,
+            Action = "CLOSE"
+        };
+        if (remaining > before - qty)
+        {
+            return CommandResult.Fail(
+                $"[{conn.Name}] Close {percentage}% of {symbol}: a reduce-only order for {qty} was sent, but the position " +
+                $"still shows {remaining} after 6 s — unconfirmed; read it back before retrying.",
+                "unconfirmed", data);
+        }
+
+        return CommandResult.Ok(
+            $"[{conn.Name}] {symbol} position: closed {qty} of {before} ({percentage}%), {remaining} left ✓" +
+            (warning == null ? string.Empty : $" WARNING: {warning}."), data);
     }
 
     private CommandResult CloseAllPositions(string? targetProfile, bool confirmed)
@@ -2270,9 +2419,14 @@ public sealed class OrdersCommand : ICommand
         {
             var ids = new List<string>();
             foreach (TPSLPositionSnapshot t in picked) { ids.Add(t.Id.ToString()); }
+            // Each order brings its own TPSL, so one position can have several on the
+            // same side; --side only helps when a long and a short are both open.
+            bool bothSides = picked.Any(t => t.Side != picked[0].Side);
             return CommandResult.Fail(
                 $"[{conn.Name}] {picked.Count} TPSLs match {symbol} ({marketType}): {string.Join(", ", ids)}. " +
-                "Pass --side to disambiguate, or use `tpsl panic <id>` to target one directly.");
+                (bothSides ? "Pass --side LONG or SHORT, or close" : "Close") +
+                $" one part with `tpsl panic <id>`; `orders close {symbol}` closes a whole position.",
+                "multiple_tpsl");
         }
         long tpslId = picked[0].Id;
 
